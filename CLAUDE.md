@@ -3,12 +3,12 @@
 **Started 2026-12-16 by the founder.** A separate project, built and proven on its own, then fitted into Offcut like a part. **The V6.7 batch runner in `../CLAUDE.md` does not apply here**: do not run Offcut batches from this folder, and never edit `../offcut/` from this project (read it only, to check its limits).
 
 ## What it is
-A small Windows tray app the user installs once. On the Offcut website the user pastes a YouTube link; the page asks the helper (on the user's own computer, over 127.0.0.1); the helper downloads the video **on the user's own connection** (never through Offcut's server), joins video and sound into one MP4, and hands the file back to the page. The page then gives it to Offcut's existing pipeline exactly as if the user had dropped the file.
+A small Windows program the user installs once; it runs only when the Offcut page starts it. On the Offcut website the user pastes a YouTube link; the page asks the helper (on the user's own computer, over 127.0.0.1); the helper downloads the video **on the user's own connection** (never through Offcut's server), joins video and sound into one MP4, and hands the file back to the page. The page then gives it to Offcut's existing pipeline exactly as if the user had dropped the file.
 
 ## Founder's decisions (2026-12-16)
 - **Windows only first.** Mac later, not now.
 - **Legal:** Offcut follows Submagic and OpusClip: **any YouTube link**, no "own videos only" checkbox. The founder accepts the risk. Expected use: mostly podcasts.
-- **Assembly line:** this project does not touch Offcut's code. Offcut gets one small fitting batch later (a "Paste YouTube link" box, the client, one browser test with a fake helper), behind a new flag that is off by default.
+- **Assembly line:** this project does not touch Offcut's code. Offcut gets one fitting batch later (F0–F6 in the plan: the security header, the client, the link box, the stored video, the cards, the part picker, one browser test with a fake helper), behind a new flag that is off by default.
 - The founder has **never built a desktop app**: explain installers, signing, tray apps and Windows prompts in plain words.
 
 ## The seam (do not drift from it)
@@ -17,15 +17,18 @@ A small Windows tray app the user installs once. On the Offcut website the user 
 - Long podcasts (over 45 minutes) need separate Offcut work (estimated 18–26 prompts); not this project. Until then the user picks a part up to the limit (D-7).
 
 ## Plan
-**The plan is `docs/plan.md` (consultation of 2026-12-16, decisions D-1 to D-16): read it first.** It replaces the first sketch. In short:
+**The plan is `docs/plan.md` (v2: the consultation and the audit of 2026-12-16, decisions D-1 to D-23): read it first.** The audit it answers is `docs/audit-2026-12-16.md`. In short:
 - zero fees;
-- v1 is an **unsigned** per-user setup `.exe` (one SmartScreen "Run anyway" on first install), with the Microsoft Store later;
+- v1 is an **unsigned** per-user setup `.exe` (one SmartScreen "Run anyway" on first install); the Microsoft Store version is the next job after v0.1;
 - no pairing token (Origin and Host checks);
 - the helper runs only when needed;
 - the user picks 1080p or 720p;
-- for sources over the limit, the user picks a part;
+- for sources over the limit, the user picks a part (if no fast part method exists: the whole video at 720p, then cut);
+- the page keeps a link video in the browser's private storage until the next video;
+- Offcut's security header will allow the helper's three ports (the founder's yes);
+- yt-dlp updates automatically, signature checked; the helper's own updates come from a manifest the founder signs;
 - captions and smart download are in the contract;
-- prompts H0–H16, then the Offcut fitting F1–F5.
+- two trials first (H1 yt-dlp, H1b Windows and browser), then prompts H2–H17, then the Offcut fitting F0–F6: about 28 prompts.
 
 The kit, outside the repo: `C:/Users/Mayan/offcut-helper-kit/`.
 
