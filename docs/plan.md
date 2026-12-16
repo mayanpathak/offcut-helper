@@ -4,7 +4,7 @@
 - **v2** (`39d2841`) took in the audit's findings and the founder's answers. Finding IDs in brackets (B-1, A-2 …) point into that report.
 - **v3** (this file) takes in the founder's brainstorm of the evening of 2026-12-16 (decisions D-24 to D-35) and the captions check run during it (changelog Entry 3). **The founder locked this plan on 2026-12-16.**
 
-The audit's claims about Offcut's code were re-checked and hold. Its claims about yt-dlp, Windows and browsers come from the web; the two trials measure them before any code relies on them. **Trial A (H1) is done: `docs/trials/h1-ytdlp.md`; its results are written into this plan.** Trial B (H1b) is next.
+The audit's claims about Offcut's code were re-checked and hold. Its claims about yt-dlp, Windows and browsers came from the web, so two trials measured them before any code relies on them. **Both are done and their results are written into this plan:** Trial A (H1), `docs/trials/h1-ytdlp.md`; Trial B (H1b), `docs/trials/h1b-windows-browser.md`. Next: H2, the contract.
 
 ## 1. What we are building
 
@@ -22,7 +22,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | # | Decision |
 |---|---|
 | D-1 | **Zero fees** for users and for the founder. |
-| D-2 | **v1 ships as an unsigned setup `.exe`** from Offcut's site (R2 free tier). First install: SmartScreen "More info → Run anyway"; the page shows the steps. The Microsoft Store version is **the next job after v0.1**. It is not "no change": the Store build switches the helper's own updating off and uses a read-only layout, so the update code is built with that switch from the start [C-1]. |
+| D-2 | **v1 ships as an unsigned setup `.exe`** from Offcut's site (R2 free tier). First install takes three clicks beyond a normal download (H1b): keep the file when the browser warns, then SmartScreen's "More info" and "Run anyway"; the page shows the steps for each browser. The Microsoft Store version is **the next job after v0.1**. It is not "no change": the Store build switches the helper's own updating off and uses a read-only layout, so the update code is built with that switch from the start [C-1]. |
 | D-3 | Code is **private**. |
 | D-4 | Runs **only when needed**: started by `offcut-helper://start`; quits after 10 idle minutes; no Windows-startup entry. |
 | D-5 | **No pairing step.** Only Offcut's origin (checked `Origin`) on `127.0.0.1` (checked `Host`). |
@@ -89,11 +89,11 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 - **Job IDs** are 128 random bits; file paths are built from the ID only.
 
 ### The page ↔ helper connection
-- **Ordinary CORS only**: the exact allowed origin, never `*`; a custom header on every call. There are no special Chrome headers, and `targetAddressSpace` is not needed [D-1].
+- **Ordinary CORS only**: the exact allowed origin, never `*`; a custom header on every call. The browsers ask for no special headers (H1b). **Every call sets `targetAddressSpace: "loopback"`**, and the page tries once more after the permission prompt: in Chrome the first plain call failed although "Allow" was clicked (H1b; this replaces the audit's "not needed" [D-1]).
 - **`Origin` is required on every call**, `GET` included. Localhost dev origins are accepted in debug builds only [E-2].
 - **Progress is read with `fetch` and a stream reader**, not `EventSource` (which can't send the custom header) [D-1].
-- **Starting the helper** [D-2 of the audit]: on the user's click the page tries all three ports at once → if none answers, opens `offcut-helper://start` once → polls every 500 ms (15 s to start with; H1b measures) → then shows the install card with "I installed it, try again". The handler accepts exactly `offcut-helper://start`.
-- **The page asks the browser's permission state first** (`loopback-network`) to tell "not allowed" from "not running", and shows one of three cards: allow access, install, blocked by Windows.
+- **Starting the helper** [D-2 of the audit]: on the user's click the page tries all three ports at once → if none answers, opens `offcut-helper://start` once → polls every 500 ms for at least 60 s (in H1b the person's click on the browser's "Open" box took 5 to 12 s; the program itself was ready in about 1 s) → then shows the install card with "I installed it, try again". The handler accepts exactly `offcut-helper://start`. The link is registered by the installer only, never at start (it cost about 1 s in H1b).
+- **The page asks the browser's permission state first** (`loopback-network`; `prompt` before the first call in Chrome 159 and Edge 159) to tell "not allowed" from "not running", and shows one of three cards: allow access, install, blocked by Windows.
 - Browsers that matter: Chrome, Edge and other Chromium desktop browsers (Offcut supports no others).
 
 ### Updates and releases [E-1, F-2]
@@ -115,7 +115,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 
 ## 4. The contract (outline; frozen in H2 after the trials)
 
-1. **Discovery.** `GET /v1/hello` → `{ app, version, api: 1, api_minor, features[], caps: { max_duration_ms, max_bytes }, ytdlp, deno, ffmpeg }`. Three fixed ports. `POST /v1/update` asks the helper to update itself now. The page keeps a "lowest helper version I need" number.
+1. **Discovery.** `GET /v1/hello` → `{ app, version, api: 1, api_minor, features[], caps: { max_duration_ms, max_bytes }, free_bytes, ytdlp, deno, ffmpeg }`. `free_bytes` is the real free space of the disk that holds the user's profile: the browser's own figure is made up ("used + 10 GiB"; H1b), so the page's room check reads this one. Three fixed ports. `POST /v1/update` asks the helper to update itself now. The page keeps a "lowest helper version I need" number.
 2. **Security.** As §3: `127.0.0.1` only; `Origin` required and matched; `Host` matched; the custom header; ordinary CORS.
 3. **Probe.** `POST /v1/probe { url }` → a probe ID, the video ID, title, channel, duration, chapters, heights offered with sizes and codecs, audio languages with the original marked, caption tracks, whether stills exist, and the thumbnail as a helper path (the page shows it as a `blob:` image; an outside image URL is blocked by Offcut's header). **The page decides whether the video fits**, so raising Offcut's limit needs no helper change.
 4. **Captions and stills, from the probe** (no job needed):
@@ -144,11 +144,11 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 |---|---|---|
 | 0 | H0, H0b, H0c | Plan v1; plan v2; this plan v3 (done) |
 | | H1 | **Trial A, yt-dlp on this PC: done**, report in `docs/trials/h1-ytdlp.md`. Measured: the format string; four real downloads judged by Offcut's `route_probe`; speeds; three ways to fetch a part; the refusal signals; yt-dlp's start time; the signature files; the storyboard images; the time to captions; automatic words against a creator's captions. |
-| | H1b | **Trial B, Windows and the browser**, with a bare unsigned test program and a stub server (no YouTube): SmartScreen and Defender on a new Windows user; the link launch; Chrome's and Edge's device-access prompt from a public HTTPS test page (where it is hosted is asked first); a 4 GB dummy file streamed into OPFS, with disk peaks; cold-start time. |
+| | H1b | **Trial B, Windows and the browser: done**, report in `docs/trials/h1b-windows-browser.md`. Run in the founder's own account (the new-user test moved to H13 by the founder's decision), Chrome 159 and Edge 159: the download and SmartScreen warnings, the device-access prompt, the link launch, 4.4 GB into OPFS with disk peaks, the start time. Sources: `trials/h1b/`. |
 | | H2 | Contract v1 frozen: schemas, the fake helper's behaviour, the fake yt-dlp's behaviour. |
 | 1 | H3 | Workspace, `hello`, the Origin/Host/header checks with their tests, ports, the fake yt-dlp, the lean CI workflow. |
 | | H4 | Test page in the order of D-25: paste → details, captions and stills appear → progress → stream into OPFS → an `onFile` stand-in. |
-| | H5 | Tray, single instance, the exact link handler, the idle rules. |
+| | H5 | Tray, single instance, the exact link handler (registered by the installer, H13; a developer switch registers it before then), the idle rules. |
 | 2 | H6 | Probe and the error map (from H1's real signals), cached. |
 | | H6b | Captions from the probe → the contract's word list, its measurements and its cleaning rules (was H10). |
 | | H6c | Stills from the probe: the sheets and their grid. |
@@ -159,7 +159,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H9b | Smart sections: several ranges in one job, by the same range fetch (D-9). |
 | | H11 | Security pass over all endpoints. |
 | 3 | H12 | Bundle layout, the small ffmpeg, licence texts and notices (yt-dlp's exe is GPLv3 as a whole; the ffmpeg build is LGPL v3; Deno is MIT) [G-2]. |
-| 4 | H13 | Installer: per-user, link handler, uninstall with cache cleanup, upgrade while running. |
+| 4 | H13 | Installer: per-user, link handler, uninstall with cache cleanup, upgrade while running. The new Windows user with a non-English name is tested here (moved from H1b). |
 | | H14 | Signed manifest, the helper's own update, verified and pinned yt-dlp and Deno, withdrawing a bad release, the Store switch. |
 | | H15 | Logs with no links or titles, "Copy details". |
 | 5 | H16 | R2 layout, the local release script and checklist (build, sign, upload, antivirus submission). |
@@ -172,10 +172,10 @@ Behind a new off-by-default flag. Listed here so the helper's contract serves th
 | Prompt | Content |
 |---|---|
 | F0 | The security header and its build check and tests (D-17); the privacy-policy paragraph. |
-| F1 | Client: permission state, three ports at once, launch, poll, version check. |
+| F1 | Client: permission state, three ports at once, launch, poll, version check; `targetAddressSpace: "loopback"` on every call, one retry after the prompt, 60 s of polling (H1b). |
 | F2 | Link box. Offcut's own checks (signed in, cloud available, room on the disk, the month's allowance) run **before** the download starts [A-4]. |
-| F3 | The video kept in OPFS (D-18); supplied again by itself when Offcut asks for the file; the free-space sum. |
-| F4 | Cards: install with the SmartScreen steps, allow access, blocked by Windows (D-19). |
+| F3 | The video kept in OPFS (D-18); supplied again by itself when Offcut asks for the file; the free-space sum from the helper's `free_bytes`; written in place from a worker, never through `createWritable` (H1b). |
+| F4 | Cards: install with the three steps (keep the download, "More info", "Run anyway") per browser, allow access, blocked by Windows (D-19). |
 | F5 | Part picker, for videos over 2.5 hours. |
 | F6 | Error-code analytics; one browser test with the fake helper **under the production headers**. |
 
@@ -200,7 +200,7 @@ Each line is a measured check, on a new Windows user and then on the VM (Windows
 
 ## 7. Known limits of v1
 
-- SmartScreen warns once on install; Chrome asks once for access to apps on this device.
+- The browser warns on the download and SmartScreen warns once on install (three extra clicks; H1b); Chrome asks once for access to apps on this device.
 - PCs with Smart App Control on can't use the link box until the Store version (D-19).
 - Antivirus can stop yt-dlp on some PCs: the user sees `tool_blocked`'s message.
 - A bot check from YouTube can't be solved by us; age-restricted and members-only videos stay refused.

@@ -57,3 +57,18 @@
 - **Plan changes** (`docs/plan.md`): D-7 and D-9 now rest on the proven range fetch (the 720p whole-video fallback only for a file without an index); H9a and H9b reworded, H9b is built; one yt-dlp call per video, the helper fetches captions, stills and ranges itself; the helper joins the streams itself (yt-dlp's own merge adds `faststart`); the format string is fixed; age-restricted and live are refused from the details' fields; §8 gains the option of fetching only the ticked moments.
 - Left for H2: whether whole videos are fetched by the helper itself or by yt-dlp's downloader. Left for H14: the OpenPGP check of yt-dlp's signature (RSA, SHA-512).
 - Tests: none (a trial; no product code yet).
+
+## Entry 5 — H1b: Trial B, Windows and the browser (2026-12-17)
+- Report: `docs/trials/h1b-windows-browser.md`. Sources of the trial: `trials/h1b/stub/` (a bare unsigned test program, standard library only) and `trials/h1b/page/` (the test page and its worker). The page was hosted for the trial on GitHub Pages in a small public repository the founder approved; the repository is private again and the page offline. The trial's link registration and log folder were removed from the PC.
+- **Founder's decisions for this trial:** hosted on GitHub Pages; run in the founder's own Windows account (the new-user test with a non-English name moves to H13); run at once, the founder clicking and reporting what Windows and the browsers showed.
+- **Measured (the founder's PC, Chrome 159 and Edge 159):**
+  - the unsigned program: both browsers warned on the download and let it be kept; SmartScreen's blue box, "More info → Run anyway" worked; Defender did nothing;
+  - the page reaching `127.0.0.1`: one browser prompt in each; only ordinary CORS preflights were sent; in Chrome the first plain call failed after "Allow" (13.6 s, nothing reached the program) and the call with `targetAddressSpace: "loopback"` answered in 26 ms; in Edge the plain call worked;
+  - the link start: the browser's "Open Helper Trial?" box in both; 12.1 s (Chrome) and 4.6 s (Edge) from the page's click to the first answer, the person's click included; the program was ready 1.0 s after its start, nearly all of it the link's registry writes;
+  - 4.4 GB from the program into OPFS, written in place from a worker: 25.2 s and 13.4 s, a byte checked in every chunk, and 16 bytes read back at position 4,399,999,000 all right; 1 GB through `createWritable`: 8.8 s;
+  - disk: 6.35 GB used at the lowest point for 5.4 GB stored (the stream method's working copy); all returned after delete;
+  - `navigator.storage.estimate()` reports the quota as "used + 10 GiB": no use for a free-space check;
+  - the program's own checks: wrong origin, no origin, wrong `Host`, `localhost` as host, missing header all 403; a second start ends by itself; a range past 4 GB is served right.
+- **Plan changes** (`docs/plan.md`): `targetAddressSpace: "loopback"` on every call and one retry after the prompt (the audit's "not needed" is replaced); polling after the link for at least 60 s; the link registered by the installer only; `hello` gains `free_bytes`; the install card has three steps per browser (D-2's wording); the page stores the video in place from a worker; the new-user test moves to H13.
+- **Not tested:** Windows 10, Smart App Control, another antivirus, Brave (H17's VM covers the first two); more than 5.4 GB stored at once.
+- Tests: the program's checks above, run by hand (a trial; no product code yet).

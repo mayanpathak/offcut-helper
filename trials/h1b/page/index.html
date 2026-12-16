@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Helper trial</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #111; }
+  h1 { font-size: 1.4rem; }
+  section { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+  button { font: inherit; padding: .5rem .9rem; margin: .25rem .25rem .25rem 0; cursor: pointer; }
+  pre { background: #f4f4f4; padding: .75rem; border-radius: 6px; white-space: pre-wrap; word-break: break-word; min-height: 3rem; }
+  .note { color: #555; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>Helper trial</h1>
+<p class="note">A test page for a small local test program. It measures how this browser talks to a program on this computer. It sends nothing anywhere else.</p>
+
+<section>
+  <h2>Step 1 — Get the test program</h2>
+  <p><a href="HelperTrial.exe" download>Download HelperTrial.exe</a>, then run it. Note every warning Windows or the browser shows.</p>
+</section>
+
+<section>
+  <h2>Step 2 — Permission and first contact</h2>
+  <button id="perm">2a. Read the permission state</button>
+  <button id="find">2b. Find the program (three ports at once)</button>
+</section>
+
+<section>
+  <h2>Step 3 — Start by link</h2>
+  <p class="note">First stop the program (button 3a, or close its window). Then press 3b: the browser asks whether to open "Helper Trial".</p>
+  <button id="quit">3a. Stop the program</button>
+  <button id="launch">3b. Start it by link and time it</button>
+</section>
+
+<section>
+  <h2>Step 4 — Move a large file into this browser's private storage</h2>
+  <button id="big">4a. 4.4 GB, written in place (worker)</button>
+  <button id="small">4b. 1 GB, written through a stream</button>
+  <button id="check">4c. Check the stored file</button>
+  <button id="wipe">4d. Delete the stored file</button>
+</section>
+
+<section>
+  <h2>Results</h2>
+  <button id="send">Send the results to the program's log</button>
+  <pre id="out"></pre>
+</section>
+
+<script>
+const PORTS = [38917, 41873, 46391];
+const HEAD = { "X-Helper-Trial": "1" };
+const out = document.getElementById("out");
+const lines = [];
+let base = null;
+
+function say(text) {
+  const line = new Date().toISOString().slice(11, 23) + " " + text;
+  lines.push(line);
+  out.textContent = lines.join("\n");
+}
+
+function url(port, path) { return "http://127.0.0.1:" + port + path; }
+
+async function hello(port, extra) {
+  const began = performance.now();
+  const res = await fetch(url(port, "/v1/hello"), Object.assign({ headers: HEAD, cache: "no-store" }, extra || {}));
+  const body = await res.json();
+  return { port, ms: Math.round(performance.now() - began), body };
+}
+
+async function findAll(extra) {
+  const tries = await Promise.allSettled(PORTS.map((p) => hello(p, extra)));
+  const hit = tries.find((t) => t.status === "fulfilled");
+  if (hit) base = hit.value.port;
+  return tries.map((t, i) => t.status === "fulfilled"
+    ? PORTS[i] + ": answered in " + t.value.ms + " ms, by_link=" + t.value.body.by_link + ", uptime_ms=" + t.value.body.uptime_ms
+    : PORTS[i] + ": " + (t.reason && t.reason.name) + " " + (t.reason && t.reason.message));
+}
+
+document.getElementById("perm").onclick = async () => {
+  say("browser: " + navigator.userAgent);
+  for (const name of ["loopback-network", "local-network-access", "local-network"]) {
+    try {
+      const status = await navigator.permissions.query({ name });
+      say("permission '" + name + "': " + status.state);
+    } catch (e) {
+      say("permission '" + name + "': not known to this browser (" + e.name + ")");
+    }
+  }
+};
+
+document.getElementById("find").onclick = async () => {
+  say("find: plain fetch");
+  (await findAll()).forEach((l) => say("  " + l));
+  if (base === null) {
+    for (const space of ["loopback", "local"]) {
+      say("find: with targetAddressSpace='" + space + "'");
+      try { (await findAll({ targetAddressSpace: space })).forEach((l) => say("  " + l)); }
+      catch (e) { say("  " + e.name + " " + e.message); }
+      if (base !== null) break;
+    }
+  }
+  say(base === null ? "find: no answer on any port" : "find: using port " + base);
+};
+
+document.getElementById("quit").onclick = async () => {
+  if (base === null) { say("quit: find the program first"); return; }
+  try { await fetch(url(base, "/v1/quit"), { method: "POST", headers: HEAD }); say("quit: asked"); }
+  catch (e) { say("quit: " + e.name + " " + e.message); }
+  base = null;
+};
+
+document.getElementById("launch").onclick = async () => {
+  const before = await findAll();
+  if (base !== null) { say("launch: the program is still running; stop it first"); return; }
+  say("launch: nothing answers (" + before.length + " ports tried); opening the link");
+  const began = performance.now();
+  location.href = "helper-trial://start";
+  let polls = 0;
+  while (performance.now() - began < 60000) {
+    await new Promise((r) => setTimeout(r, 500));
+    polls += 1;
+    await findAll();
+    if (base !== null) break;
+  }
+  const ms = Math.round(performance.now() - began);
+  if (base === null) say("launch: no answer after " + ms + " ms (" + polls + " polls)");
+  else {
+    const h = await hello(base);
+    say("launch: answered after " + ms + " ms (" + polls + " polls), by_link=" + h.body.by_link + ", the program's own uptime " + h.body.uptime_ms + " ms");
+  }
+};
+
+async function estimate(label) {
+  const e = await navigator.storage.estimate();
+  say(label + ": storage used " + Math.round((e.usage || 0) / 1e6) + " MB of quota " + Math.round((e.quota || 0) / 1e6) + " MB");
+}
+
+document.getElementById("big").onclick = async () => {
+  if (base === null) { say("4a: find the program first"); return; }
+  const bytes = 4400000000;
+  await estimate("4a before");
+  say("4a: start, " + bytes + " bytes, in a worker with an in-place handle");
+  const worker = new Worker("worker.js");
+  worker.onmessage = async (ev) => {
+    const m = ev.data;
+    if (m.kind === "progress") say("4a: " + Math.round(m.done / 1e6) + " MB, " + m.rate + " MB/s");
+    if (m.kind === "done") { say("4a: done, " + m.done + " bytes in " + m.ms + " ms, stored size " + m.size + ", sample check " + m.sample); await estimate("4a after"); worker.terminate(); }
+    if (m.kind === "error") { say("4a: error " + m.text); worker.terminate(); }
+  };
+  worker.postMessage({ url: url(base, "/v1/file?bytes=" + bytes), bytes });
+};
+
+document.getElementById("small").onclick = async () => {
+  if (base === null) { say("4b: find the program first"); return; }
+  const bytes = 1000000000;
+  await estimate("4b before");
+  say("4b: start, " + bytes + " bytes, through createWritable");
+  const began = performance.now();
+  try {
+    const root = await navigator.storage.getDirectory();
+    const handle = await root.getFileHandle("trial-stream.bin", { create: true });
+    const writable = await handle.createWritable();
+    const res = await fetch(url(base, "/v1/file?bytes=" + bytes), { headers: HEAD, cache: "no-store" });
+    say("4b: status " + res.status + ", Content-Length " + res.headers.get("Content-Length"));
+    await res.body.pipeTo(writable);
+    const file = await handle.getFile();
+    say("4b: done in " + Math.round(performance.now() - began) + " ms, stored size " + file.size);
+  } catch (e) { say("4b: error " + e.name + " " + e.message); }
+  await estimate("4b after");
+};
+
+document.getElementById("check").onclick = async () => {
+  const root = await navigator.storage.getDirectory();
+  for (const name of ["trial.bin", "trial-stream.bin"]) {
+    try {
+      const file = await (await root.getFileHandle(name)).getFile();
+      // The File is what the app would hand to its own reader: read a slice past 4 GB if there is one.
+      const at = Math.max(0, file.size - 1000);
+      const tail = new Uint8Array(await file.slice(at, at + 16).arrayBuffer());
+      say("check: " + name + " size " + file.size + ", slice at " + at + " = [" + Array.from(tail).join(",") + "]");
+    } catch (e) { say("check: " + name + ": " + e.name); }
+  }
+  await estimate("check");
+};
+
+document.getElementById("wipe").onclick = async () => {
+  const root = await navigator.storage.getDirectory();
+  for (const name of ["trial.bin", "trial-stream.bin"]) {
+    try { await root.removeEntry(name); say("wipe: removed " + name); }
+    catch (e) { say("wipe: " + name + ": " + e.name); }
+  }
+  await estimate("wipe after");
+};
+
+document.getElementById("send").onclick = async () => {
+  if (base === null) { await findAll(); }
+  if (base === null) { say("send: the program is not running; start it, then press again"); return; }
+  const text = lines.join("\n");
+  for (let at = 0; at < text.length; at += 60000) {
+    await fetch(url(base, "/v1/report"), { method: "POST", headers: HEAD, body: text.slice(at, at + 60000) });
+  }
+  say("send: sent " + text.length + " characters");
+};
+
+say("page loaded from " + location.origin);
+</script>
+</body>
+</html>

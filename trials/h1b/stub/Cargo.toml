@@ -1,0 +1,16 @@
+[package]
+name = "helper-trial"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Trial B (H1b) only: a bare, unsigned test program. No YouTube, no helper
+# code. Standard library only, so nothing is downloaded to build it.
+[workspace]
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+strip = true
+panic = "abort"
