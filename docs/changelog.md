@@ -39,3 +39,21 @@
   - Scripts, lists and results are in the kit (`captions-check/`), outside the repo.
 - `CLAUDE.md` points to plan v3.
 - Tests: none (docs only).
+
+## Entry 4 — H1: Trial A, yt-dlp on this PC (2026-12-16)
+- Report: `docs/trials/h1-ytdlp.md`. Run on the founder's PC and home line with yt-dlp 2026.12.12 (a separate copy in the kit), Deno 2.9.8 and ffmpeg 9.0.2 already on the PC, and a kit tool that judges files with Offcut's own `route_probe` (Offcut read in place, unchanged). No video was kept.
+- **Measured:**
+  - 4 of 4 real downloads are files Offcut accepts (37 min 1080p; 3 h 19 min 720p, by a part; 30 min 1080p 60 fps; 100 min 720p with 13 dubs, original voice kept);
+  - speed 4.3 to 5.0 MB/s on a 4.7 MB/s line: YouTube did not slow the downloads; a 3 h 19 min episode at 720p took 117 s;
+  - disk peak 1.8 to 2.0 × the file;
+  - the format string chose H.264 + AAC with the original voice on 10 of 10 videos (6 of 6 dubbed);
+  - a part of a long video: the helper's own range fetch (the files' `sidx` index, byte ranges of at most 10 MB) fetched 44 minutes out of 3 h 19 min in 33.5 s and joined it in 1.9 s; accepted by Offcut. yt-dlp's built-in sections took 83 s for 2 minutes on the normal formats;
+  - details in 6 to 10 s (yt-dlp's start alone 3.5 to 4.1 s); the caption file directly from the details' link in 3.8 s;
+  - stills: 10 of 10 videos, WebP sheets of nine 320×180 frames, one frame per 10 s (160×90 on one older video);
+  - YouTube's automatic words against a creator's own captions, one 165-minute episode: 7.3% of words differ (fillers included);
+  - refusal signals for private, age-restricted (two forms), removed, unavailable, live now, a live stream without a recording;
+  - no bot check and no warning in about 50 calls.
+- **Not captured:** members-only, upcoming, blocked by country, DRM, the bot check's text (no example without signing in; H6 maps yt-dlp's fields and treats unknown texts as `unavailable`).
+- **Plan changes** (`docs/plan.md`): D-7 and D-9 now rest on the proven range fetch (the 720p whole-video fallback only for a file without an index); H9a and H9b reworded, H9b is built; one yt-dlp call per video, the helper fetches captions, stills and ranges itself; the helper joins the streams itself (yt-dlp's own merge adds `faststart`); the format string is fixed; age-restricted and live are refused from the details' fields; §8 gains the option of fetching only the ticked moments.
+- Left for H2: whether whole videos are fetched by the helper itself or by yt-dlp's downloader. Left for H14: the OpenPGP check of yt-dlp's signature (RSA, SHA-512).
+- Tests: none (a trial; no product code yet).

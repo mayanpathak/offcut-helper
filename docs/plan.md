@@ -4,7 +4,7 @@
 - **v2** (`39d2841`) took in the audit's findings and the founder's answers. Finding IDs in brackets (B-1, A-2 …) point into that report.
 - **v3** (this file) takes in the founder's brainstorm of the evening of 2026-12-16 (decisions D-24 to D-35) and the captions check run during it (changelog Entry 3). **The founder locked this plan on 2026-12-16.**
 
-The audit's claims about Offcut's code were re-checked and hold. Its claims about yt-dlp, Windows and browsers come from the web; **the two trials (H1, H1b) measure them before any code relies on them.**
+The audit's claims about Offcut's code were re-checked and hold. Its claims about yt-dlp, Windows and browsers come from the web; the two trials measure them before any code relies on them. **Trial A (H1) is done: `docs/trials/h1-ytdlp.md`; its results are written into this plan.** Trial B (H1b) is next.
 
 ## 1. What we are building
 
@@ -27,9 +27,9 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | D-4 | Runs **only when needed**: started by `offcut-helper://start`; quits after 10 idle minutes; no Windows-startup entry. |
 | D-5 | **No pairing step.** Only Offcut's origin (checked `Origin`) on `127.0.0.1` (checked `Host`). |
 | D-6 | The **user picks 1080p or 720p**; default 1080p; the page remembers it. |
-| D-7 | Over the page's source limit (D-29), the **user picks a part** up to the limit. The part is fetched by the fast method the trial proves. **If there is none: the whole video is downloaded at 720p and cut on the PC** [B-1]. The helper's own hard cap is 4 hours. |
+| D-7 | Over the page's source limit (D-29), the **user picks a part** up to the limit. **H1 proved a fast method** (the helper's own range fetch: 44 minutes out of 3 h 19 min in 36 s), so the part comes at the user's chosen height. Only for a video whose files have no index: the whole video at 720p, then cut on the PC [B-1]. The helper's own hard cap is 4 hours. |
 | D-8 | *(revised in v3)* Captions are **a first result, not an extra**: the helper fetches YouTube's original-language captions straight after the probe, before and without a download job (D-25, D-27, D-28). |
-| D-9 | Smart download stays in the contract. Time-range sections answer `not_supported` until a fast method is proven [B-1]. |
+| D-9 | Smart download stays in the contract, and **H1 proved its method** (the same range fetch, several ranges in one job): it is built in H9b. A video without an index answers `not_supported` for ranges [B-1]. |
 | D-10 | Install about **75 MB** with a small join-only LGPL ffmpeg; about 120 MB if that build is not practical (accepted) [C-3]. yt-dlp + Deno included. |
 | D-11 | **YouTube links only.** Refused with clear messages: playlists, live and upcoming, members-only, age-restricted, private, deleted. |
 | D-12 | The helper **deletes its copy** when the page confirms receipt; leftovers are cleaned at start. |
@@ -63,9 +63,9 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 - **The user's text never reaches yt-dlp.** The helper parses the link, accepts only YouTube's hosts, takes the 11-character video ID, and builds `https://www.youtube.com/watch?v=<ID>` itself [B-3].
 - **Fixed flags on every run:** ignore the user's config, no plugin folders, the helper's own cache folder, Deno's cache (`DENO_DIR`) inside the helper's data folder, no playlist, the bundled Deno named as the JS runtime [B-3].
 - **Format choice** [B-2]:
-  - a codec **filter** (H.264 video, AAC sound) with the language rule left first, so the original voice wins over an auto-dub; the exact string is fixed by H1 on a dubbed video;
+  - a codec **filter** (H.264 video, AAC sound) with the language rule left first, so the original voice wins over an auto-dub. Fixed by H1 (10 of 10 videos, 6 of 6 dubbed): `bv[vcodec^=avc1][height<=H][protocol=https]+ba[acodec^=mp4a][protocol=https]`, `H` being 1080 or 720;
   - fallback order: H.264 at the chosen height → H.264 one step lower → AV1 in MP4 only if the page's `accept` list names it → `no_supported_format`.
-- **One metadata fetch per video:** the probe's result is cached and reused by the captions, the stills and the job [B-6].
+- **One yt-dlp call per video** (its start alone costs 3.5 to 4 s; H1): the details. Their result is cached, and the helper itself fetches the captions, the stills and any byte ranges from the links inside [B-6]. Age-restricted and live videos are refused from the details' fields as well as from error texts.
 - **Bot check:** one automatic retry after a pause, then the message. No cookies, no token plugin.
 - **Resume:** run yt-dlp again in the same job folder (fresh links, the `.part` file kept). Sleep can't be prevented, so resume is required [B-4].
 
@@ -82,7 +82,8 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 - **Too many requests:** one retry after a pause, then `rate_limited`; the page goes on without captions (D-27's last case).
 
 ### The file
-- **Merge:** ffmpeg stream copy to a normal (not fragmented) MP4. **No `faststart`**: Offcut reads by random access, so it would only cost a second rewrite [A-7].
+- **Merge:** the helper's own ffmpeg stream copy to a normal (not fragmented) MP4. **No `faststart`**: Offcut reads by random access, so it would only cost a second rewrite [A-7]. yt-dlp is never asked to merge (its own merge adds `faststart`; H1).
+- **A part or a range** (H1's method): read the index at the start of YouTube's video and sound files, fetch only the fragments that cover the wanted time in pieces of at most 10 MB, copy each stream once so its clock starts at zero, then join with the sound trimmed to the picture's first frame. The cut lands on a fragment edge (about 5 s).
 - **Every output is judged by Offcut's own `route_probe`**, run from a small tool in the kit; never by a rewritten copy of the rules [H-2].
 - **Hard caps inside the helper**, whatever the page sends: one job at a time; 4 hours; free disk of at least 2.2 × the expected size before starting [E-2].
 - **Job IDs** are 128 random bits; file paths are built from the ID only.
@@ -142,7 +143,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | Phase | Prompt | Content |
 |---|---|---|
 | 0 | H0, H0b, H0c | Plan v1; plan v2; this plan v3 (done) |
-| | H1 | **Trial A, yt-dlp on this PC.** Most cases by listing formats only. Four real downloads, one on disk at a time: a 45-minute 1080p; a 3-hour podcast at 720p; a 60 fps video; a video with dubbed audio. Measures: the format string and its fallback; speeds; three ways to fetch a part (yt-dlp's sections with HLS formats, the helper's own fragment-range download, whole-then-cut); the refusal cases' error signals; yt-dlp's start time; the signature files. **Added in v3:** the storyboard images (sizes, grid, present on every video?); the time from link to captions; YouTube's automatic words against the creator's own captions on videos that have both (how many words differ). Every output judged by Offcut's `route_probe`. |
+| | H1 | **Trial A, yt-dlp on this PC: done**, report in `docs/trials/h1-ytdlp.md`. Measured: the format string; four real downloads judged by Offcut's `route_probe`; speeds; three ways to fetch a part; the refusal signals; yt-dlp's start time; the signature files; the storyboard images; the time to captions; automatic words against a creator's captions. |
 | | H1b | **Trial B, Windows and the browser**, with a bare unsigned test program and a stub server (no YouTube): SmartScreen and Defender on a new Windows user; the link launch; Chrome's and Edge's device-access prompt from a public HTTPS test page (where it is hosted is asked first); a 4 GB dummy file streamed into OPFS, with disk peaks; cold-start time. |
 | | H2 | Contract v1 frozen: schemas, the fake helper's behaviour, the fake yt-dlp's behaviour. |
 | 1 | H3 | Workspace, `hello`, the Origin/Host/header checks with their tests, ports, the fake yt-dlp, the lean CI workflow. |
@@ -154,8 +155,8 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H7a | Job: format, audio language, fallback, progress; runs beside captions and stills. |
 | | H7b | Cancel, resume, sleep, disk checks, hard caps. |
 | | H8 | Merge, serving with ranges, `received`, start cleanup. |
-| | H9a | A part of a long video, by the method H1 proved (else whole at 720p, then cut: D-7). |
-| | H9b | Smart sections, only if H1 proved a fast range method; else `not_supported`. |
+| | H9a | A part of a long video by the helper's own range fetch (H1's method), at the chosen height; whole at 720p then cut only for a file without an index (D-7). |
+| | H9b | Smart sections: several ranges in one job, by the same range fetch (D-9). |
 | | H11 | Security pass over all endpoints. |
 | 3 | H12 | Bundle layout, the small ffmpeg, licence texts and notices (yt-dlp's exe is GPLv3 as a whole; the ffmpeg build is LGPL v3; Deno is MIT) [G-2]. |
 | 4 | H13 | Installer: per-user, link handler, uninstall with cache cleanup, upgrade while running. |
@@ -205,7 +206,7 @@ Each line is a measured check, on a new Windows user and then on the VM (Windows
 - A bot check from YouTube can't be solved by us; age-restricted and members-only videos stay refused.
 - Another program on the same PC could take the helper's port and pose as it. A built-in key can't stop local malware; the helper promises protection from **other websites**, not from programs already on the PC [E-2].
 - Part and range cuts land on a keyframe or fragment edge (a few seconds), never on an exact frame.
-- If no fast part method exists, a part of a long video costs the whole download at 720p (D-7).
+- A part of a video whose files have no index costs the whole download at 720p (D-7); none of the files checked in H1 lacked one.
 - YouTube's automatic captions often have no punctuation (3 of 7 English tracks measured) and get some words wrong; the helper reports what it measures and corrects nothing.
 - Stills are small (YouTube's storyboard size) and may be missing on some videos; a card then shows no picture.
 - One video at a time (D-34).
@@ -230,6 +231,7 @@ Not built in this project. Recorded here so that version's plan starts from them
 
 **What that version has to build** (my estimate: about 35–48 prompts with the fitting; its own plan makes it exact)
 - sources up to 2.5 hours: the source limit, the 400,000-samples-per-track cap [A-5], the AI plan over a long transcript in parts with a final ranking, up to 30 moments a source (10 today);
+- to decide there: download the whole video, or only the ticked moments. H1 showed a range arrives in seconds (44 minutes in 36 s), so previews of ticked moments need not wait for the whole file;
 - YouTube's captions as the transcript: the filter, the word list into Offcut's transcript type, punctuation and sentence handling for tracks without any;
 - the page: cards with stills, tick and rename, the "find a moment" box, progress, resume after a reload;
 - transcription of ticked moments only;
