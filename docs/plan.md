@@ -138,7 +138,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H1b | **Trial B, Windows and the browser: done**, report in `docs/trials/h1b-windows-browser.md`. Run in the founder's own account (the new-user test moved to H13 by the founder's decision), Chrome 159 and Edge 159: the download and SmartScreen warnings, the device-access prompt, the link launch, 4.4 GB into OPFS with disk peaks, the start time. Sources: `trials/h1b/`. |
 | | H2 | **Contract v1 frozen: done.** `docs/contract-v1.md`, `contract/v1/schema.json`, 18 example payloads and a checker; the fake helper's and the fake yt-dlp's behaviour (§10, §11 of the contract). |
 | 1 | H3 | **Done.** Workspace, `hello`, the Origin/Host/header checks with their tests, ports, the fake yt-dlp, the lean CI workflow. Answers are checked against `contract/v1/schema.json`. |
-| | H4 | Test page in the order of D-25: paste → details, captions and stills appear → progress → stream into OPFS → an `onFile` stand-in. |
+| | H4 | **Done.** Test page in the order of D-25: paste → details, captions and stills appear → progress → stream into OPFS → an `onFile` stand-in. |
 | | H5 | Tray, single instance, the exact link handler (registered by the installer, H13; a developer switch registers it before then), the idle rules. |
 | 2 | H6 | Probe and the error map (from H1's real signals), cached. |
 | | H6b | Captions from the probe → the contract's word list, its measurements and its cleaning rules (was H10). |

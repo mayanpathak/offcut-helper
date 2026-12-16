@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offcut Helper — test page</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 880px; margin: 1.5rem auto; padding: 0 1rem; color: #111; }
+  h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
+  .note { color: #555; font-size: .9rem; }
+  section { border: 1px solid #ddd; border-radius: 8px; padding: .8rem 1rem; margin: .8rem 0; }
+  section[hidden] { display: none; }
+  h2 { font-size: 1rem; margin: 0 0 .4rem; }
+  input[type=text] { width: 100%; box-sizing: border-box; font: inherit; padding: .45rem; }
+  button, select { font: inherit; padding: .35rem .8rem; margin: .3rem .3rem 0 0; }
+  .row { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; }
+  .card { background: #fff7e6; border-color: #f0c36d; }
+  .error { background: #fdecec; border-color: #e88; }
+  progress { width: 100%; height: 1rem; }
+  .stills { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .5rem; }
+  .stills figure { margin: 0; }
+  .stills canvas { width: 100%; border-radius: 4px; background: #eee; }
+  .stills figcaption { font-size: .8rem; color: #555; }
+  #thumb { max-width: 240px; border-radius: 6px; }
+  video { max-width: 100%; border-radius: 6px; background: #000; }
+  pre { background: #f5f5f5; padding: .6rem; border-radius: 6px; white-space: pre-wrap; word-break: break-word; max-height: 16rem; overflow: auto; font-size: .82rem; }
+  .words { font-size: .9rem; color: #333; }
+</style>
+</head>
+<body>
+<h1>Offcut Helper — test page</h1>
+<p class="note">Stands where Offcut's "Link to Shorts" page will. It talks to the helper on this computer and hands the video to <code>onFile(file)</code>, as Offcut's drop zone would. Serve it from <code>http://localhost:&lt;port&gt;</code> with a debug build of the helper.</p>
+
+<section id="helper">
+  <h2>1. The helper</h2>
+  <div id="helper-status" data-testid="helper-status">Not looked for yet.</div>
+  <button id="find">Find the helper</button>
+  <button id="launch">Start it</button>
+</section>
+
+<section id="card" class="card" hidden data-testid="card">
+  <h2 id="card-title"></h2>
+  <div id="card-text"></div>
+</section>
+
+<section id="ask">
+  <h2>2. Paste a YouTube link</h2>
+  <input type="text" id="link" data-testid="link" placeholder="https://www.youtube.com/watch?v=…">
+  <div class="row">
+    <label>Quality <select id="height" data-testid="height"><option value="1080">1080p</option><option value="720">720p</option></select></label>
+    <label>Part from <input type="text" id="part-from" size="7" placeholder="h:mm:ss"></label>
+    <label>to <input type="text" id="part-to" size="7" placeholder="h:mm:ss"></label>
+    <label>Page's limit (min) <input type="text" id="limit" size="4" value="150"></label>
+  </div>
+  <button id="go" data-testid="go">Get it</button>
+  <button id="cancel" hidden>Cancel</button>
+</section>
+
+<section id="error" class="error" hidden data-testid="error"></section>
+
+<section id="details" hidden data-testid="details">
+  <h2>3. The video</h2>
+  <div class="row"><img id="thumb" alt=""><div id="meta"></div></div>
+</section>
+
+<section id="captions" hidden data-testid="captions">
+  <h2>4. Captions (YouTube's own)</h2>
+  <div id="cap-meta"></div>
+  <p class="words" id="cap-words"></p>
+</section>
+
+<section id="moments" hidden data-testid="moments">
+  <h2>5. Still frames for moment cards</h2>
+  <div class="stills" id="stills"></div>
+</section>
+
+<section id="download" hidden data-testid="download">
+  <h2>6. Download</h2>
+  <progress id="bar" max="1" value="0"></progress>
+  <div id="dl-text" data-testid="dl-text"></div>
+</section>
+
+<section id="handed" hidden data-testid="handed">
+  <h2>7. Handed to onFile</h2>
+  <div id="file-meta" data-testid="file-meta"></div>
+  <video id="player" controls muted></video>
+</section>
+
+<section>
+  <h2>Log</h2>
+  <pre id="log" data-testid="log"></pre>
+</section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
