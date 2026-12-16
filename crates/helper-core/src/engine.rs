@@ -1,0 +1,202 @@
+//! The helper's working parts, shared by the server's threads: where the
+//! details come from, the HTTP client, the tools, the probes (and, from
+//! H7a, the jobs).
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use crate::details::{self, Details};
+use crate::hello;
+use crate::mp4::{IndexAt, find_index};
+use crate::net::{Client, NetError};
+use crate::probe::{Image, Probe, ProbeStore};
+use crate::sys;
+use crate::tools::Tools;
+use crate::ytdlp::Source;
+use crate::{Activity, ErrorCode, link};
+
+/// The waits the helper makes before its one retry (plan §3). Tests set them to nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timing {
+    /// Before retrying a bot check or "too many requests".
+    pub retry_pause: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            retry_pause: Duration::from_secs(5),
+        }
+    }
+}
+
+/// How much of a media file the probe reads to find its index.
+const INDEX_PROBE_BYTES: u64 = 64 * 1024;
+
+/// The largest thumbnail kept.
+const THUMBNAIL_LIMIT: usize = 4 * 1024 * 1024;
+
+#[derive(Debug)]
+pub struct Engine {
+    pub source: Source,
+    pub net: Client,
+    pub tools: Tools,
+    /// The helper's own folder (jobs, caches).
+    pub data_dir: PathBuf,
+    pub probes: ProbeStore,
+    pub timing: Timing,
+    pub activity: Arc<Activity>,
+    versions: Mutex<hello::Tools>,
+}
+
+impl Engine {
+    pub fn new(
+        source: Source,
+        net: Client,
+        tools: Tools,
+        data_dir: PathBuf,
+        activity: Arc<Activity>,
+    ) -> Self {
+        Self {
+            source,
+            net,
+            tools,
+            data_dir,
+            probes: ProbeStore::default(),
+            timing: Timing::default(),
+            activity,
+            versions: Mutex::new(hello::Tools::default()),
+        }
+    }
+
+    /// `%LOCALAPPDATA%\OffcutHelper`.
+    pub fn default_data_dir() -> PathBuf {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(sys::profile_dir)
+            .join("OffcutHelper")
+    }
+
+    pub fn versions(&self) -> hello::Tools {
+        self.versions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_versions(&self, v: hello::Tools) {
+        *self.versions.lock().unwrap_or_else(PoisonError::into_inner) = v;
+    }
+
+    /// `POST /v1/probe` (contract §5): the link rule, one yt-dlp run (or the
+    /// probe already kept for this video), the field refusals, the index check.
+    pub fn probe(&self, text: &str) -> Result<Arc<Probe>, ErrorCode> {
+        let video_id = link::video_id(text)?;
+        if let Some(p) = self.probes.live_for_video(&video_id) {
+            return Ok(p);
+        }
+        let json = self.source.details(&video_id, self.timing.retry_pause)?;
+        let details = details::parse(&json)?;
+        if details.id != video_id {
+            return Err(ErrorCode::ExtractFailed);
+        }
+        let ranges = self.has_index(&details);
+        let id = sys::new_id().map_err(|_| ErrorCode::Internal)?;
+        let probe = Arc::new(Probe::new(id, details, ranges));
+        self.probes.insert(Arc::clone(&probe));
+        Ok(probe)
+    }
+
+    /// Whether the video's best file starts with an index (H1 §4). A file
+    /// that cannot be read now counts as having none; the job checks again.
+    fn has_index(&self, d: &Details) -> bool {
+        let Some(v) = d.videos.first() else {
+            return false;
+        };
+        let Ok(mut r) = self
+            .net
+            .get(&v.url, Some((0, Some(INDEX_PROBE_BYTES - 1))), &v.headers)
+        else {
+            return false;
+        };
+        if !matches!(r.status, 200 | 206) {
+            return false;
+        }
+        let mut head = Vec::new();
+        let _ = std::io::Read::read_to_end(
+            &mut std::io::Read::take(&mut r, INDEX_PROBE_BYTES),
+            &mut head,
+        );
+        matches!(find_index(&head), IndexAt::Found { .. })
+    }
+
+    /// `GET /v1/probes/{id}/thumbnail`: (content type, bytes), fetched once.
+    /// When YouTube has no largest size, its standard `hqdefault.jpg` is tried.
+    pub fn thumbnail(&self, probe: &Probe) -> Result<Image, ErrorCode> {
+        if let Some(t) = probe
+            .thumbnail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Ok(t);
+        }
+        let url = probe.details.thumbnail.clone().ok_or(ErrorCode::NotFound)?;
+        let mut tries = vec![url.clone()];
+        if let Some((dir, _)) = url.rsplit_once('/')
+            && url.contains("/vi")
+        {
+            tries.push(format!(
+                "{}/hqdefault.jpg",
+                dir.replace("/vi_webp/", "/vi/")
+            ));
+        }
+        for u in tries {
+            match self.net.get_bytes(&u, &[], THUMBNAIL_LIMIT) {
+                Ok((200, kind, bytes)) if !bytes.is_empty() => {
+                    let kind = image_type(kind.as_deref(), &u);
+                    let t = Arc::new((kind.to_string(), bytes));
+                    *probe
+                        .thumbnail
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&t));
+                    return Ok(t);
+                }
+                Ok(_) => continue,
+                Err(NetError::Offline | NetError::Timeout | NetError::Broken) => {
+                    return Err(ErrorCode::NoNetwork);
+                }
+                Err(_) => continue,
+            }
+        }
+        Err(ErrorCode::NotFound)
+    }
+}
+
+/// `image/webp` or `image/jpeg`, from the answer's type or the link's ending.
+pub fn image_type(content_type: Option<&str>, url: &str) -> &'static str {
+    let ct = content_type.unwrap_or("").to_ascii_lowercase();
+    let path = url.split('?').next().unwrap_or("");
+    if ct.starts_with("image/webp") || (!ct.starts_with("image/jpeg") && path.ends_with(".webp")) {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_types() {
+        assert_eq!(image_type(Some("image/webp"), "x.jpg"), "image/webp");
+        assert_eq!(
+            image_type(None, "https://i.ytimg.com/vi_webp/x/maxresdefault.webp?a=1"),
+            "image/webp"
+        );
+        assert_eq!(image_type(Some("image/jpeg"), "x.webp"), "image/jpeg");
+        assert_eq!(image_type(None, "x.jpg"), "image/jpeg");
+    }
+}

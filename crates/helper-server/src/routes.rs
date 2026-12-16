@@ -1,28 +1,28 @@
-//! The contract's calls. H3 serves `hello`; the other calls of §4–§7 answer
-//! `not_supported` until their prompts build them, and every other path
-//! answers `not_found`.
+//! The contract's calls (§4–§7). Each prompt of Phase 2 adds its calls;
+//! the ones not built yet answer `not_supported`, any other path `not_found`.
 
 use helper_core::ErrorCode;
-use helper_core::hello::{Hello, Tools};
+use helper_core::hello::Hello;
 use helper_core::sys;
+use serde_json::Value;
 
 use crate::Config;
 use crate::http::{Request, Response};
 
 /// What the helper can do in this build (contract §4, `features`).
-const FEATURES: &[&str] = &[];
+pub const FEATURES: &[&str] = &[];
 
 pub fn route(req: &Request, cfg: &Config) -> Response {
-    let path = req.path.as_str();
-    match (req.method.as_str(), path) {
-        ("GET", "/v1/hello") => hello(cfg),
-        ("POST", "/v1/update") => error(ErrorCode::NotSupported),
-        ("POST", "/v1/probe") | ("GET", "/v1/jobs") | ("POST", "/v1/jobs") => {
-            error(ErrorCode::NotSupported)
-        }
-        (_, p) if p.starts_with("/v1/probes/") || p.starts_with("/v1/jobs/") => {
-            error(ErrorCode::NotSupported)
-        }
+    let segs: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
+    match (req.method.as_str(), segs.as_slice()) {
+        ("GET", ["v1", "hello"]) => hello(cfg),
+        ("POST", ["v1", "update"]) => error(ErrorCode::NotSupported),
+        ("POST", ["v1", "probe"]) => probe(req, cfg),
+        ("GET", ["v1", "probes", id, "thumbnail"]) => thumbnail(id, cfg),
+        ("GET", ["v1", "probes", _, "captions" | "stills"])
+        | ("GET", ["v1", "probes", _, "stills", _]) => error(ErrorCode::NotSupported),
+        ("GET" | "POST", ["v1", "jobs"]) => error(ErrorCode::NotSupported),
+        (_, ["v1", "jobs", ..]) => error(ErrorCode::NotSupported),
         _ => error(ErrorCode::NotFound),
     }
 }
@@ -31,16 +31,65 @@ pub fn error(code: ErrorCode) -> Response {
     Response::json(code.status(), &code.body(None))
 }
 
+pub fn ok_json(value: &Value) -> Response {
+    Response::json(200, value)
+}
+
 fn hello(cfg: &Config) -> Response {
     let free = cfg
         .free_bytes_override
         .unwrap_or_else(|| sys::free_bytes(&sys::profile_dir()).unwrap_or(0));
-    let mut h = Hello::new(FEATURES.to_vec(), free, Tools::default(), false);
+    let mut h = Hello::new(FEATURES.to_vec(), free, cfg.engine.versions(), false);
     if cfg.fake {
         h.fake = Some(true);
     }
     match serde_json::to_value(&h) {
-        Ok(v) => Response::json(200, &v),
+        Ok(v) => ok_json(&v),
         Err(_) => error(ErrorCode::Internal),
+    }
+}
+
+/// The request's JSON body as an object, or `bad_request`.
+pub fn body_object(req: &Request) -> Result<serde_json::Map<String, Value>, ErrorCode> {
+    match serde_json::from_slice::<Value>(&req.body) {
+        Ok(Value::Object(m)) => Ok(m),
+        _ => Err(ErrorCode::BadRequest),
+    }
+}
+
+fn probe(req: &Request, cfg: &Config) -> Response {
+    let url = match body_object(req) {
+        Ok(m) => match m.get("url") {
+            Some(Value::String(s)) if !s.is_empty() && s.chars().count() <= 2000 => s.clone(),
+            _ => return error(ErrorCode::BadRequest),
+        },
+        Err(code) => return error(code),
+    };
+    match cfg.engine.probe(&url) {
+        Ok(p) => ok_json(&p.answer()),
+        Err(code) => error(code),
+    }
+}
+
+/// A well-formed ID (32 lowercase hex), else `not_found` without a lookup.
+pub fn checked_id(id: &str) -> Result<&str, ErrorCode> {
+    let ok = id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if ok { Ok(id) } else { Err(ErrorCode::NotFound) }
+}
+
+fn thumbnail(id: &str, cfg: &Config) -> Response {
+    let found = checked_id(id)
+        .and_then(|id| cfg.engine.probes.get(id))
+        .and_then(|p| cfg.engine.thumbnail(&p));
+    match found {
+        Ok(t) => Response {
+            status: 200,
+            headers: vec![("Content-Type".into(), t.0.clone())],
+            body: t.1.clone(),
+        },
+        Err(code) => error(code),
     }
 }

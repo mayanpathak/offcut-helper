@@ -140,7 +140,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | 1 | H3 | **Done.** Workspace, `hello`, the Origin/Host/header checks with their tests, ports, the fake yt-dlp, the lean CI workflow. Answers are checked against `contract/v1/schema.json`. |
 | | H4 | **Done.** Test page in the order of D-25: paste → details, captions and stills appear → progress → stream into OPFS → an `onFile` stand-in. |
 | | H5 | **Done.** Tray, single instance, the exact link handler (registered by the installer, H13; a developer switch registers it before then), the idle rules. |
-| 2 | H6 | Probe and the error map (from H1's real signals), cached. |
+| 2 | H6 | **Done.** Probe and the error map (from H1's real signals), cached. |
 | | H6b | Captions from the probe → the contract's word list, its measurements and its cleaning rules (was H10). |
 | | H6c | Stills from the probe: the sheets and their grid. |
 | | H7a | Job: format, audio language, fallback, progress; runs beside captions and stills. |

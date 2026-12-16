@@ -4,6 +4,7 @@
 //! One thread per connection, at most [`MAX_CONNECTIONS`] at once. Each
 //! connection carries one request.
 
+pub mod fake;
 pub mod guard;
 pub mod http;
 pub mod routes;
@@ -14,6 +15,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use helper_core::engine::Engine;
+use helper_core::net::{Client, Mode};
+use helper_core::tools::Tools;
+use helper_core::ytdlp::Source;
 use helper_core::{Activity, ErrorCode, Origins};
 
 use crate::guard::Pass;
@@ -35,15 +40,43 @@ pub struct Config {
     /// The idle clock: jobs, event streams and waiting files hold it busy
     /// (from H7a); `helper-app` quits when it has been idle long enough.
     pub activity: Arc<Activity>,
+    /// Probes, jobs, tools and the HTTP client.
+    pub engine: Arc<Engine>,
 }
 
 impl Config {
+    /// The real helper: the tools it finds (`tools.rs`), its own folder,
+    /// YouTube over WinHTTP.
     pub fn for_this_build() -> Self {
+        let activity = Activity::new();
+        let tools = Tools::find(cfg!(debug_assertions));
+        let data_dir = Engine::default_data_dir();
+        let source = match &tools.ytdlp {
+            Some(exe) => Source::Program {
+                exe: exe.clone(),
+                deno: tools.deno.clone(),
+                data_dir: data_dir.clone(),
+            },
+            None => Source::Missing,
+        };
+        let engine = Engine::new(
+            source,
+            Client::new(Mode::Internet),
+            tools,
+            data_dir,
+            Arc::clone(&activity),
+        );
+        Self::with_engine(engine, activity)
+    }
+
+    /// A helper around a given engine (`--fake`, tests).
+    pub fn with_engine(engine: Engine, activity: Arc<Activity>) -> Self {
         Self {
             origins: Origins::for_this_build(),
             fake: false,
             free_bytes_override: None,
-            activity: Activity::new(),
+            activity,
+            engine: Arc::new(engine),
         }
     }
 }

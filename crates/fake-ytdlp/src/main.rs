@@ -1,22 +1,19 @@
 //! fake-ytdlp: takes `yt-dlp.exe`'s place in tests (contract §10).
 //!
 //! Built in H3: `--version`, and the details mode (`-J` /
-//! `--dump-single-json`) for the 22 scripted videos. The download modes
-//! come with the job (H7a), when the fake YouTube serves media.
+//! `--dump-single-json`) for the 22 scripted videos. The helper fetches media
+//! itself (plan §3, founder 2026-12-17), so the details mode is all it runs.
 //!
 //! `FAKE_YOUTUBE` names the fake YouTube's address for every link in the
 //! details. `FAKE_YTDLP_STATE` names a folder for scripts that change
 //! between tries (`FAKEbot0002`).
 
-mod details;
-mod script;
+use fake_ytdlp::{VERSION, details, script};
 
 use std::io::Write;
 use std::process::ExitCode;
 
 use script::{Outcome, outcome};
-
-pub const VERSION: &str = "2026.12.12";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,7 +34,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     if !wants_details {
-        eprintln!("ERROR: fake-ytdlp: this mode comes with the job (H7a)");
+        eprintln!("ERROR: fake-ytdlp: only the details mode is faked");
         return ExitCode::from(2);
     }
     let result = match outcome(&id) {

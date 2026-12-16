@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 helper-core = { workspace = true }
+fake-ytdlp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

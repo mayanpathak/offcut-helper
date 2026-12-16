@@ -8,6 +8,9 @@ Each file in examples/ is {"def": "<name in $defs>", "value": <payload>}.
 A file named *.invalid.json must FAIL; every other file must pass.
 
 Run: python check.py        (from any folder)
+     python check.py --answers <folder>
+                            checks real answers the helper's tests saved
+                            (CONTRACT_ANSWERS=<folder>), each of which must pass.
 """
 import json
 import os
@@ -88,9 +91,28 @@ def problems(schema, value, root, where="value"):
     return out
 
 
+def answers(root, folder):
+    names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+    bad = 0
+    for name in names:
+        with open(os.path.join(folder, name), encoding="utf-8") as fh:
+            answer = json.load(fh)
+        found = problems(root["$defs"][answer["def"]], answer["value"], root)
+        if found:
+            bad += 1
+            print("FAIL " + name)
+            for line in found:
+                print("       " + line)
+    print(f"{len(names) - bad} of {len(names)} saved answers fit the contract")
+    sys.exit(1 if bad or not names else 0)
+
+
 def main():
     with open(os.path.join(HERE, "schema.json"), encoding="utf-8") as fh:
         root = json.load(fh)
+    if len(sys.argv) == 3 and sys.argv[1] == "--answers":
+        answers(root, sys.argv[2])
+        return
     folder = os.path.join(HERE, "examples")
     bad = 0
     names = sorted(os.listdir(folder))

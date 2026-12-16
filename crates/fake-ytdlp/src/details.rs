@@ -7,18 +7,29 @@ use serde_json::{Value, json};
 
 use crate::script::Kind;
 
+/// The details for the fake YouTube named by `FAKE_YOUTUBE` (generation
+/// `FAKE_YOUTUBE_GEN`, default 0): what the fake yt-dlp program prints.
 pub fn details(id: &str, kind: Kind) -> Value {
     let base = std::env::var("FAKE_YOUTUBE").unwrap_or_else(|_| "http://127.0.0.1:9".to_string());
-    let media = |f: &str| format!("{base}/media/{id}/{f}");
-    let duration: Option<u64> = match kind {
-        Kind::Short | Kind::Bare | Kind::AgeByField | Kind::NoH264 => Some(60),
-        Kind::Long => Some(1200),
-        Kind::CreatorDubbed60 => Some(90),
-        Kind::TenMinutes => Some(600),
-        Kind::LiveNow => None,
-    };
+    let generation = std::env::var("FAKE_YOUTUBE_GEN")
+        .ok()
+        .and_then(|g| g.parse().ok())
+        .unwrap_or(0);
+    details_at(id, kind, &base, generation)
+}
+
+/// The details with every link on `base`, media links of generation `gen`.
+pub fn details_at(id: &str, kind: Kind, base: &str, generation: u32) -> Value {
+    // Like YouTube's: the links say when they expire (6 hours from now).
+    let expire = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() + 6 * 3600)
+        .unwrap_or(0);
+    let media = |f: &str| format!("{base}/media/{id}/{f}?gen={generation}&expire={expire}");
+    let duration = crate::media::duration_s(kind);
     let secs = duration.unwrap_or(0);
-    let size = |kbps: u64| secs * kbps * 125;
+    // The real size where the fake serves the file; a made-up one where it does not.
+    let bytes = |f: &str, kbps: u64| crate::media::length(id, f).unwrap_or(secs * kbps * 125);
     let fps = if kind == Kind::CreatorDubbed60 {
         60
     } else {
@@ -39,7 +50,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
             "vp9",
             "webm",
             &media("248"),
-            size(1500),
+            bytes("248", 1500),
         ));
         formats.push(video(
             "399",
@@ -48,14 +59,14 @@ pub fn details(id: &str, kind: Kind) -> Value {
             "av01.0.08M.08",
             "mp4",
             &media("399"),
-            size(1200),
+            bytes("399", 1200),
         ));
         formats.push(audio(
             "251",
             "opus",
             "webm",
             &media("251"),
-            size(130),
+            bytes("251", 130),
             "en",
             true,
         ));
@@ -67,7 +78,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
             "avc1.640028",
             "mp4",
             &media(v1080),
-            size(2500),
+            bytes(v1080, 2500),
         ));
         formats.push(video(
             v720,
@@ -76,7 +87,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
             "avc1.4D401F",
             "mp4",
             &media(v720),
-            size(1200),
+            bytes(v720, 1200),
         ));
         formats.push(video(
             "248",
@@ -85,7 +96,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
             "vp9",
             "webm",
             &media("248"),
-            size(1500),
+            bytes("248", 1500),
         ));
         if kind == Kind::CreatorDubbed60 {
             let dubs = [
@@ -98,7 +109,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
                     "mp4a.40.2",
                     "m4a",
                     &media(&f),
-                    size(130),
+                    bytes(&f, 130),
                     lang,
                     false,
                 ));
@@ -109,7 +120,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
                 "mp4a.40.2",
                 "m4a",
                 &media(&f),
-                size(130),
+                bytes(&f, 130),
                 "en",
                 true,
             ));
@@ -119,7 +130,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
                 "mp4a.40.2",
                 "m4a",
                 &media("140"),
-                size(130),
+                bytes("140", 130),
                 "en",
                 false,
             ));
@@ -129,7 +140,7 @@ pub fn details(id: &str, kind: Kind) -> Value {
             "opus",
             "webm",
             &media("251"),
-            size(130),
+            bytes("251", 130),
             "en",
             false,
         ));

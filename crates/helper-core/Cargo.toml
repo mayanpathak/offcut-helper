@@ -13,3 +13,6 @@ windows-sys = { workspace = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+fake-ytdlp = { workspace = true }

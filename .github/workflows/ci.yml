@@ -44,6 +44,12 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace --locked
+        env:
+          # The server's tests save every answer they get here.
+          CONTRACT_ANSWERS: ${{ runner.temp }}/answers
 
       - name: Contract examples
         run: python contract/v1/check.py
+
+      - name: Contract answers (saved by the tests)
+        run: python contract/v1/check.py --answers "${{ runner.temp }}/answers"

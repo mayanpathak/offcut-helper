@@ -60,7 +60,13 @@ fn main() -> ExitCode {
     let version = env!("CARGO_PKG_VERSION");
     println!("Offcut Helper {version} on 127.0.0.1:{port}");
 
-    let cfg = config(&opts);
+    let cfg = match config(&opts) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Offcut Helper: could not start its fake YouTube ({e})");
+            return ExitCode::from(1);
+        }
+    };
     let activity = Arc::clone(&cfg.activity);
     let server = std::thread::Builder::new()
         .name("server".into())
@@ -95,14 +101,30 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn config(opts: &Options) -> Config {
-    let mut cfg = Config::for_this_build();
+fn config(opts: &Options) -> std::io::Result<Config> {
+    let mut cfg = if opts.fake {
+        // Contract §11: the fake yt-dlp and the fake YouTube inside the helper.
+        let activity = Activity::new();
+        let (engine, _youtube) = helper_server::fake::engine(
+            helper_server::fake::temp_data_dir("fake"),
+            Arc::clone(&activity),
+        )?;
+        Config::with_engine(engine, activity)
+    } else {
+        let cfg = Config::for_this_build();
+        // yt-dlp takes about 4 s to start (H1): read the versions off the start path.
+        let engine = Arc::clone(&cfg.engine);
+        let _ = std::thread::Builder::new()
+            .name("versions".into())
+            .spawn(move || engine.set_versions(engine.tools.versions()));
+        cfg
+    };
     cfg.fake = opts.fake;
     if let Some(o) = &opts.origin {
         cfg.origins.exact.push(o.clone());
     }
     cfg.free_bytes_override = opts.free_bytes;
-    cfg
+    Ok(cfg)
 }
 
 /// Checks the idle clock every second (or sooner for a short test limit).

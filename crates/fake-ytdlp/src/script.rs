@@ -102,3 +102,13 @@ pub fn outcome(id: &str) -> Outcome {
         .map(|(_, o)| *o)
         .unwrap_or(Outcome::Error("This video is unavailable"))
 }
+
+/// The kind of details an ID prints, or `None` for an ID that fails.
+/// `FAKEbot0002` prints a short video's details once its bot check is past.
+pub fn kind_of(id: &str) -> Option<Kind> {
+    match outcome(id) {
+        Outcome::Details(kind) => Some(kind),
+        Outcome::BotOnce => Some(Kind::Short),
+        Outcome::Error(_) => None,
+    }
+}
