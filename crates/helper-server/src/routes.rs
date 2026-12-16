@@ -10,7 +10,7 @@ use crate::Config;
 use crate::http::{Request, Response};
 
 /// What the helper can do in this build (contract §4, `features`).
-pub const FEATURES: &[&str] = &[];
+pub const FEATURES: &[&str] = &["captions"];
 
 pub fn route(req: &Request, cfg: &Config) -> Response {
     let segs: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
@@ -19,8 +19,10 @@ pub fn route(req: &Request, cfg: &Config) -> Response {
         ("POST", ["v1", "update"]) => error(ErrorCode::NotSupported),
         ("POST", ["v1", "probe"]) => probe(req, cfg),
         ("GET", ["v1", "probes", id, "thumbnail"]) => thumbnail(id, cfg),
-        ("GET", ["v1", "probes", _, "captions" | "stills"])
-        | ("GET", ["v1", "probes", _, "stills", _]) => error(ErrorCode::NotSupported),
+        ("GET", ["v1", "probes", id, "captions"]) => captions(req, id, cfg),
+        ("GET", ["v1", "probes", _, "stills"]) | ("GET", ["v1", "probes", _, "stills", _]) => {
+            error(ErrorCode::NotSupported)
+        }
         ("GET" | "POST", ["v1", "jobs"]) => error(ErrorCode::NotSupported),
         (_, ["v1", "jobs", ..]) => error(ErrorCode::NotSupported),
         _ => error(ErrorCode::NotFound),
@@ -90,6 +92,41 @@ fn thumbnail(id: &str, cfg: &Config) -> Response {
             headers: vec![("Content-Type".into(), t.0.clone())],
             body: t.1.clone(),
         },
+        Err(code) => error(code),
+    }
+}
+
+/// A query parameter's value; `Err` if it is given twice.
+pub fn query_param<'a>(query: &'a str, name: &str) -> Result<Option<&'a str>, ErrorCode> {
+    let mut found = query.split('&').filter_map(|kv| {
+        kv.split_once('=')
+            .filter(|(k, _)| *k == name)
+            .map(|(_, v)| v)
+    });
+    match (found.next(), found.next()) {
+        (one, None) => Ok(one),
+        _ => Err(ErrorCode::BadRequest),
+    }
+}
+
+/// `GET /v1/probes/{id}/captions?language=en` (contract §6).
+fn captions(req: &Request, id: &str, cfg: &Config) -> Response {
+    let language = match query_param(&req.query, "language") {
+        Ok(Some(l))
+            if l.is_empty()
+                || l.len() > 16
+                || !l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
+        {
+            return error(ErrorCode::BadRequest);
+        }
+        Ok(l) => l,
+        Err(code) => return error(code),
+    };
+    let found = checked_id(id)
+        .and_then(|id| cfg.engine.probes.get(id))
+        .and_then(|p| cfg.engine.captions(&p, language));
+    match found {
+        Ok(answer) => ok_json(&answer),
         Err(code) => error(code),
     }
 }

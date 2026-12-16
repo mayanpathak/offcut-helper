@@ -25,6 +25,8 @@ pub const SLOW_BPS: usize = 200_000;
 struct State {
     generation: AtomicU32,
     dropped: AtomicBool,
+    /// Caption requests of `FAKErate001` so far.
+    rate_hits: AtomicU32,
     /// Requests by path (without the query), for tests.
     hits: Mutex<HashMap<String, u32>>,
     files: Mutex<HashMap<String, Arc<Vec<u8>>>>,
@@ -154,6 +156,7 @@ fn serve(mut stream: TcpStream, state: &State) {
     }
     match parts.as_slice() {
         ["media", id, format] => media_file(&mut stream, state, id, format, req.range.as_deref()),
+        ["captions", id, file] => captions(&mut stream, state, id, file),
         ["thumbs", name] if name.ends_with(".jpg") => {
             plain(&mut stream, 200, "image/jpeg", media::THUMBNAIL)
         }
@@ -259,5 +262,22 @@ fn media_file(stream: &mut TcpStream, state: &State, id: &str, format: &str, ran
     }
     if breaks {
         let _ = stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// A caption file; `FAKErate001` answers 429 to its first two requests.
+fn captions(stream: &mut TcpStream, state: &State, id: &str, file: &str) {
+    if id == "FAKErate001" && state.rate_hits.fetch_add(1, Ordering::SeqCst) < 2 {
+        return plain(stream, 429, "text/plain", b"Too Many Requests");
+    }
+    let lang = file.strip_suffix(".json3").unwrap_or("");
+    match crate::captions::json3(id, lang) {
+        Some(text) => plain(
+            stream,
+            200,
+            "application/json; charset=UTF-8",
+            text.as_bytes(),
+        ),
+        None => plain(stream, 404, "text/plain", b"no such track"),
     }
 }

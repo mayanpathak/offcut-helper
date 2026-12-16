@@ -3,6 +3,7 @@
 //! and their error map, the probes, the HTTP client (WinHTTP), and the few
 //! Windows calls the helper needs.
 
+pub mod captions;
 pub mod contract;
 pub mod details;
 pub mod engine;

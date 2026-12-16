@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use serde_json::Value;
+
+use crate::captions;
 use crate::details::{self, Details};
 use crate::hello;
 use crate::mp4::{IndexAt, find_index};
@@ -36,6 +39,9 @@ const INDEX_PROBE_BYTES: u64 = 64 * 1024;
 
 /// The largest thumbnail kept.
 const THUMBNAIL_LIMIT: usize = 4 * 1024 * 1024;
+
+/// The largest caption file read (a 3-hour episode's was 3.9 MB; H1).
+const CAPTIONS_LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Engine {
@@ -129,6 +135,55 @@ impl Engine {
             &mut head,
         );
         matches!(find_index(&head), IndexAt::Found { .. })
+    }
+
+    /// `GET /v1/probes/{id}/captions` (contract §6): the one track (D-28),
+    /// fetched once a probe; a second caller waits for the first. A
+    /// `language` other than the track's answers `captions_unavailable`.
+    pub fn captions(&self, probe: &Probe, language: Option<&str>) -> Result<Arc<Value>, ErrorCode> {
+        let track = probe
+            .details
+            .caption
+            .as_ref()
+            .ok_or(ErrorCode::CaptionsUnavailable)?;
+        if language.is_some_and(|l| details::base(l) != track.language) {
+            return Err(ErrorCode::CaptionsUnavailable);
+        }
+        let mut slot = probe
+            .captions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(done) = slot.as_ref() {
+            return Ok(Arc::clone(done));
+        }
+        let text = self.fetch_captions(&track.url)?;
+        let answer = captions::answer(&text, track.kind, &track.language)
+            .ok_or(ErrorCode::CaptionsUnavailable)?;
+        let answer = Arc::new(answer);
+        *slot = Some(Arc::clone(&answer));
+        Ok(answer)
+    }
+
+    /// One retry after a pause on "too many requests", then `rate_limited` (plan §3).
+    fn fetch_captions(&self, url: &str) -> Result<String, ErrorCode> {
+        for attempt in 0..2 {
+            match self.net.get_bytes(url, &[], CAPTIONS_LIMIT) {
+                Ok((200, _, body)) => {
+                    return String::from_utf8(body).map_err(|_| ErrorCode::CaptionsUnavailable);
+                }
+                Ok((429, ..)) if attempt == 0 => std::thread::sleep(self.timing.retry_pause),
+                Ok((429, ..)) => return Err(ErrorCode::RateLimited),
+                // The links inside the probe have expired: probe again.
+                Ok((403 | 410, ..)) => return Err(ErrorCode::ProbeExpired),
+                Ok((status, ..)) if status >= 500 => return Err(ErrorCode::NoNetwork),
+                Ok(_) => return Err(ErrorCode::CaptionsUnavailable),
+                Err(NetError::Offline | NetError::Timeout | NetError::Broken) => {
+                    return Err(ErrorCode::NoNetwork);
+                }
+                Err(_) => return Err(ErrorCode::CaptionsUnavailable),
+            }
+        }
+        Err(ErrorCode::RateLimited)
     }
 
     /// `GET /v1/probes/{id}/thumbnail`: (content type, bytes), fetched once.

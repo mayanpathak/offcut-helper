@@ -3,6 +3,7 @@
 //! captions, stills and thumbnails. Used by the `fake-ytdlp` program, by
 //! the helper's tests, and inside the helper in `--fake` mode (§11).
 
+pub mod captions;
 pub mod details;
 pub mod media;
 pub mod script;
