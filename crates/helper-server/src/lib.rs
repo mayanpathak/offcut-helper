@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use helper_core::{ErrorCode, Origins};
+use helper_core::{Activity, ErrorCode, Origins};
 
 use crate::guard::Pass;
 use crate::http::{ReadError, Response};
@@ -32,6 +32,9 @@ pub struct Config {
     pub fake: bool,
     /// Tests and `--fake --free-bytes` set the disk's free bytes.
     pub free_bytes_override: Option<u64>,
+    /// The idle clock: jobs, event streams and waiting files hold it busy
+    /// (from H7a); `helper-app` quits when it has been idle long enough.
+    pub activity: Arc<Activity>,
 }
 
 impl Config {
@@ -40,6 +43,7 @@ impl Config {
             origins: Origins::for_this_build(),
             fake: false,
             free_bytes_override: None,
+            activity: Activity::new(),
         }
     }
 }

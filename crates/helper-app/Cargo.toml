@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 helper-core = { workspace = true }
 helper-server = { workspace = true }
+windows-sys = { workspace = true }
 
 [lints]
 workspace = true

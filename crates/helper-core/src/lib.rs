@@ -5,7 +5,9 @@
 pub mod contract;
 pub mod error;
 pub mod hello;
+pub mod idle;
 pub mod sys;
 
 pub use contract::{Origins, PORTS};
 pub use error::{Action, ErrorCode};
+pub use idle::{Activity, Busy, IDLE_LIMIT};
