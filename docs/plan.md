@@ -142,7 +142,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H5 | **Done.** Tray, single instance, the exact link handler (registered by the installer, H13; a developer switch registers it before then), the idle rules. |
 | 2 | H6 | **Done.** Probe and the error map (from H1's real signals), cached. |
 | | H6b | **Done.** Captions from the probe → the contract's word list, its measurements and its cleaning rules (was H10). |
-| | H6c | Stills from the probe: the sheets and their grid. |
+| | H6c | **Done.** Stills from the probe: the sheets and their grid. |
 | | H7a | Job: format, audio language, fallback, progress; runs beside captions and stills. |
 | | H7b | Cancel, resume, sleep, disk checks, hard caps. |
 | | H8 | Merge, serving with ranges, `received`, start cleanup. |

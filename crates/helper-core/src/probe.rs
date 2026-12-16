@@ -2,6 +2,7 @@
 //! their links expire or the helper quits. A second probe of the same video
 //! while its probe lives answers from memory, without another yt-dlp run.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,7 +34,12 @@ pub struct Probe {
     pub thumbnail: Mutex<Option<Image>>,
     /// The caption answer, fetched once (D-28: one track a video).
     pub captions: Mutex<Option<Arc<Value>>>,
+    /// Still sheets fetched so far, by number (at most [`SHEETS_KEPT`]).
+    pub sheets: Mutex<HashMap<usize, Image>>,
 }
+
+/// Sheets kept a probe (about 40 KB each; H1).
+pub const SHEETS_KEPT: usize = 200;
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -65,6 +71,7 @@ impl Probe {
             ranges,
             thumbnail: Mutex::new(None),
             captions: Mutex::new(None),
+            sheets: Mutex::new(HashMap::new()),
         }
     }
 

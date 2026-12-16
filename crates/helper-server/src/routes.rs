@@ -10,7 +10,7 @@ use crate::Config;
 use crate::http::{Request, Response};
 
 /// What the helper can do in this build (contract §4, `features`).
-pub const FEATURES: &[&str] = &["captions"];
+pub const FEATURES: &[&str] = &["captions", "stills"];
 
 pub fn route(req: &Request, cfg: &Config) -> Response {
     let segs: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
@@ -20,9 +20,8 @@ pub fn route(req: &Request, cfg: &Config) -> Response {
         ("POST", ["v1", "probe"]) => probe(req, cfg),
         ("GET", ["v1", "probes", id, "thumbnail"]) => thumbnail(id, cfg),
         ("GET", ["v1", "probes", id, "captions"]) => captions(req, id, cfg),
-        ("GET", ["v1", "probes", _, "stills"]) | ("GET", ["v1", "probes", _, "stills", _]) => {
-            error(ErrorCode::NotSupported)
-        }
+        ("GET", ["v1", "probes", id, "stills"]) => stills(id, cfg),
+        ("GET", ["v1", "probes", id, "stills", n]) => sheet(id, n, cfg),
         ("GET" | "POST", ["v1", "jobs"]) => error(ErrorCode::NotSupported),
         (_, ["v1", "jobs", ..]) => error(ErrorCode::NotSupported),
         _ => error(ErrorCode::NotFound),
@@ -127,6 +126,38 @@ fn captions(req: &Request, id: &str, cfg: &Config) -> Response {
         .and_then(|p| cfg.engine.captions(&p, language));
     match found {
         Ok(answer) => ok_json(&answer),
+        Err(code) => error(code),
+    }
+}
+
+/// `GET /v1/probes/{id}/stills` (contract §6).
+fn stills(id: &str, cfg: &Config) -> Response {
+    let found = checked_id(id)
+        .and_then(|id| cfg.engine.probes.get(id))
+        .and_then(|p| cfg.engine.stills(&p));
+    match found {
+        Ok(answer) => ok_json(&answer),
+        Err(code) => error(code),
+    }
+}
+
+/// `GET /v1/probes/{id}/stills/{n}`: sheet `n` as an image.
+fn sheet(id: &str, n: &str, cfg: &Config) -> Response {
+    let number = if !n.is_empty() && n.len() <= 6 && n.bytes().all(|b| b.is_ascii_digit()) {
+        n.parse::<usize>().map_err(|_| ErrorCode::NotFound)
+    } else {
+        Err(ErrorCode::NotFound)
+    };
+    let found = number.and_then(|n| {
+        let p = checked_id(id).and_then(|id| cfg.engine.probes.get(id))?;
+        cfg.engine.still_sheet(&p, n)
+    });
+    match found {
+        Ok(image) => Response {
+            status: 200,
+            headers: vec![("Content-Type".into(), image.0.clone())],
+            body: image.1.clone(),
+        },
         Err(code) => error(code),
     }
 }

@@ -157,6 +157,7 @@ fn serve(mut stream: TcpStream, state: &State) {
     match parts.as_slice() {
         ["media", id, format] => media_file(&mut stream, state, id, format, req.range.as_deref()),
         ["captions", id, file] => captions(&mut stream, state, id, file),
+        ["stills", id, file] => still(&mut stream, id, file),
         ["thumbs", name] if name.ends_with(".jpg") => {
             plain(&mut stream, 200, "image/jpeg", media::THUMBNAIL)
         }
@@ -279,5 +280,20 @@ fn captions(stream: &mut TcpStream, state: &State, id: &str, file: &str) {
             text.as_bytes(),
         ),
         None => plain(stream, 404, "text/plain", b"no such track"),
+    }
+}
+
+/// Still sheet `n` of a video that has stills (one sheet per 90 s, as in the details).
+fn still(stream: &mut TcpStream, id: &str, file: &str) {
+    let n = file
+        .strip_suffix(".webp")
+        .and_then(|n| n.parse::<u64>().ok());
+    let sheets = kind_of(id)
+        .filter(|k| !matches!(k, crate::script::Kind::Bare | crate::script::Kind::LiveNow))
+        .and_then(media::duration_s)
+        .map(|secs| secs.div_ceil(90).max(1));
+    match (n, sheets) {
+        (Some(n), Some(count)) if n < count => plain(stream, 200, "image/webp", media::STILL_SHEET),
+        _ => plain(stream, 404, "text/plain", b"no such sheet"),
     }
 }

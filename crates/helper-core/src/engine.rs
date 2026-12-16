@@ -13,7 +13,7 @@ use crate::details::{self, Details};
 use crate::hello;
 use crate::mp4::{IndexAt, find_index};
 use crate::net::{Client, NetError};
-use crate::probe::{Image, Probe, ProbeStore};
+use crate::probe::{Image, Probe, ProbeStore, SHEETS_KEPT};
 use crate::sys;
 use crate::tools::Tools;
 use crate::ytdlp::Source;
@@ -42,6 +42,9 @@ const THUMBNAIL_LIMIT: usize = 4 * 1024 * 1024;
 
 /// The largest caption file read (a 3-hour episode's was 3.9 MB; H1).
 const CAPTIONS_LIMIT: usize = 64 * 1024 * 1024;
+
+/// The largest still sheet read (H1: 26 to 42 KB).
+const SHEET_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Engine {
@@ -184,6 +187,60 @@ impl Engine {
             }
         }
         Err(ErrorCode::RateLimited)
+    }
+
+    /// `GET /v1/probes/{id}/stills` (contract §6): the largest storyboard's grid.
+    pub fn stills(&self, probe: &Probe) -> Result<Value, ErrorCode> {
+        let s = probe
+            .details
+            .storyboard
+            .as_ref()
+            .ok_or(ErrorCode::StillsUnavailable)?;
+        Ok(serde_json::json!({
+            "tile_width": s.tile_width,
+            "tile_height": s.tile_height,
+            "columns": s.columns,
+            "rows": s.rows,
+            "interval_ms": s.interval_ms,
+            "frames": s.frames,
+            "sheets": s.sheets.len(),
+            "format": s.format,
+        }))
+    }
+
+    /// `GET /v1/probes/{id}/stills/{n}`: sheet `n`, fetched once and kept
+    /// with the probe (up to [`SHEETS_KEPT`] of them).
+    pub fn still_sheet(&self, probe: &Probe, n: usize) -> Result<Image, ErrorCode> {
+        let s = probe
+            .details
+            .storyboard
+            .as_ref()
+            .ok_or(ErrorCode::StillsUnavailable)?;
+        let url = s.sheets.get(n).ok_or(ErrorCode::NotFound)?;
+        if let Some(kept) = probe
+            .sheets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&n)
+        {
+            return Ok(Arc::clone(kept));
+        }
+        let sheet = match self.net.get_bytes(url, &s.headers, SHEET_LIMIT) {
+            Ok((200, _, bytes)) if !bytes.is_empty() => Arc::new((s.format.to_string(), bytes)),
+            Ok((403 | 410, ..)) => return Err(ErrorCode::ProbeExpired),
+            Ok((429, ..)) => return Err(ErrorCode::RateLimited),
+            Ok((status, ..)) if status >= 500 => return Err(ErrorCode::NoNetwork),
+            Ok(_) => return Err(ErrorCode::StillsUnavailable),
+            Err(NetError::Offline | NetError::Timeout | NetError::Broken) => {
+                return Err(ErrorCode::NoNetwork);
+            }
+            Err(_) => return Err(ErrorCode::StillsUnavailable),
+        };
+        let mut kept = probe.sheets.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.len() < SHEETS_KEPT {
+            kept.insert(n, Arc::clone(&sheet));
+        }
+        Ok(sheet)
     }
 
     /// `GET /v1/probes/{id}/thumbnail`: (content type, bytes), fetched once.
