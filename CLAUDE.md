@@ -8,17 +8,19 @@ A small Windows program the user installs once; it runs only when the Offcut pag
 ## Founder's decisions (2026-12-16)
 - **Windows only first.** Mac later, not now.
 - **Legal:** Offcut follows Submagic and OpusClip: **any YouTube link**, no "own videos only" checkbox. The founder accepts the risk. Expected use: mostly podcasts.
-- **Assembly line:** this project does not touch Offcut's code. Offcut gets one fitting batch later (F0–F6 in the plan: the security header, the client, the link box, the stored video, the cards, the part picker, one browser test with a fake helper), behind a new flag that is off by default.
+- **Assembly line:** this project does not touch Offcut's code. Offcut gets the fitting later (F0–F6 in the plan: the security header, the client, the link box, the stored video, the cards, the part picker, one browser test with a fake helper), behind a new flag that is off by default, inside its "Link to Shorts" version.
 - The founder has **never built a desktop app**: explain installers, signing, tray apps and Windows prompts in plain words.
 
 ## The seam (do not drift from it)
 - Offcut takes every video through `DropZone`'s `onFile(file: File)` (`../offcut/web/src/ui/components/DropZone.tsx`). The helper must produce a file that path already accepts.
 - The output file must fit Offcut's input limits (check them in `../offcut/crates/offcut-types/src/source.rs` and `limits.rs` at the time): today ≤ 45 minutes (to rise to ~2.5–3 h later), long side ≤ 3840 px, ≤ 60 fps; MP4, H.264 video and AAC sound. Pick a YouTube format that already fits: no re-encode.
-- Long podcasts (over 45 minutes) need separate Offcut work (estimated 18–26 prompts); not this project. Until then the user picks a part up to the limit (D-7).
+- Long videos (over 45 minutes, up to 2.5 hours) are Offcut's "Link to Shorts" work, not this project. Over the page's limit the user picks a part (D-7).
 
 ## Plan
-**The plan is `docs/plan.md` (v2: the consultation and the audit of 2026-12-16, decisions D-1 to D-23): read it first.** The audit it answers is `docs/audit-2026-12-16.md`. In short:
+**The plan is `docs/plan.md` (v3, locked by the founder on 2026-12-16: the consultation, the audit and the brainstorm, decisions D-1 to D-35): read it first.** The audit it answers is `docs/audit-2026-12-16.md`. In short:
 - zero fees;
+- the helper serves Offcut's coming page **"Link to Shorts"** (Offcut's next version after V6.7; the plan's §8): the user sees the moments found from YouTube's captions while the video downloads, so **captions and still frames come from the probe, before and beside the download**;
+- one caption track per video; the helper measures it, Offcut judges it;
 - v1 is an **unsigned** per-user setup `.exe` (one SmartScreen "Run anyway" on first install); the Microsoft Store version is the next job after v0.1;
 - no pairing token (Origin and Host checks);
 - the helper runs only when needed;
@@ -27,8 +29,8 @@ A small Windows program the user installs once; it runs only when the Offcut pag
 - the page keeps a link video in the browser's private storage until the next video;
 - Offcut's security header will allow the helper's three ports (the founder's yes);
 - yt-dlp updates automatically, signature checked; the helper's own updates come from a manifest the founder signs;
-- captions and smart download are in the contract;
-- two trials first (H1 yt-dlp, H1b Windows and browser), then prompts H2–H17, then the Offcut fitting F0–F6: about 28 prompts.
+- smart download is in the contract;
+- two trials first (H1 yt-dlp, H1b Windows and browser), then prompts H2–H17 (21 to write). The Offcut fitting F0–F6 is part of the "Link to Shorts" version's own plan.
 
 The kit, outside the repo: `C:/Users/Mayan/offcut-helper-kit/`.
 
