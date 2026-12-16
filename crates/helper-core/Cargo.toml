@@ -1,0 +1,15 @@
+[package]
+name = "helper-core"
+description = "The helper's contract types, error codes and the small Windows calls it needs."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+windows-sys = { workspace = true }
+
+[lints]
+workspace = true

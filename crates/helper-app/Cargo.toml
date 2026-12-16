@@ -1,0 +1,22 @@
+[package]
+name = "helper-app"
+description = "Offcut Helper: the program the user installs."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "offcut-helper"
+path = "src/main.rs"
+
+[dependencies]
+helper-core = { workspace = true }
+helper-server = { workspace = true }
+
+[lints]
+workspace = true
+
+[features]
+# Allows `--fake` in a release build (contract §11). The installer's build has it off.
+fake = []

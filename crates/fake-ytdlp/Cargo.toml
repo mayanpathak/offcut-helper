@@ -1,0 +1,17 @@
+[package]
+name = "fake-ytdlp"
+description = "Stands in for yt-dlp.exe in tests (contract §10). No network."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fake-ytdlp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

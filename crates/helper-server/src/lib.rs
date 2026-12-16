@@ -1,0 +1,122 @@
+//! Offcut Helper's server: listens on `127.0.0.1` only (contract §1), runs
+//! the §2 checks on every request, then the contract's calls.
+//!
+//! One thread per connection, at most [`MAX_CONNECTIONS`] at once. Each
+//! connection carries one request.
+
+pub mod guard;
+pub mod http;
+pub mod routes;
+
+use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use helper_core::{ErrorCode, Origins};
+
+use crate::guard::Pass;
+use crate::http::{ReadError, Response};
+
+/// Connections served at once; more are closed at once.
+pub const MAX_CONNECTIONS: usize = 32;
+
+/// How long a client may take to send its request.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub origins: Origins,
+    /// `--fake` mode (contract §11).
+    pub fake: bool,
+    /// Tests and `--fake --free-bytes` set the disk's free bytes.
+    pub free_bytes_override: Option<u64>,
+}
+
+impl Config {
+    pub fn for_this_build() -> Self {
+        Self {
+            origins: Origins::for_this_build(),
+            fake: false,
+            free_bytes_override: None,
+        }
+    }
+}
+
+/// Binds the first free port of `ports` on 127.0.0.1 (contract §1).
+pub fn bind(ports: &[u16]) -> std::io::Result<(TcpListener, u16)> {
+    let mut last = std::io::Error::new(std::io::ErrorKind::AddrInUse, "no port given");
+    for port in ports {
+        match TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, *port))) {
+            Ok(listener) => {
+                let actual = listener.local_addr()?.port();
+                return Ok((listener, actual));
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Serves until the listener fails. Each connection gets its own thread.
+pub fn serve(listener: TcpListener, port: u16, cfg: Config) {
+    let cfg = Arc::new(cfg);
+    let open = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming().flatten() {
+        if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            open.fetch_sub(1, Ordering::SeqCst);
+            drop(stream);
+            continue;
+        }
+        let cfg = Arc::clone(&cfg);
+        let open = Arc::clone(&open);
+        let spawned = std::thread::Builder::new()
+            .name("conn".into())
+            .spawn(move || {
+                handle(stream, port, &cfg);
+                open.fetch_sub(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            // The thread could not start; its closure, and the stream, are dropped.
+        }
+    }
+}
+
+/// One connection: read, check, answer.
+pub fn handle(mut stream: TcpStream, port: u16, cfg: &Config) {
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_nodelay(true);
+    let req = match http::read_request(&mut stream) {
+        Ok(r) => r,
+        Err(ReadError::Closed) => return,
+        // The head could not be read, so no origin is known: a bare 400.
+        Err(ReadError::Malformed) => {
+            let _ = Response::empty(400).write_to(&mut stream);
+            return;
+        }
+        // The head was read: the §2 checks run first, then `bad_request`.
+        Err(ReadError::TooLarge(head)) => {
+            let response = match guard::check(&head, port, &cfg.origins) {
+                Err(why) => guard::refused(why, &head),
+                Ok(Pass::Preflight { origin } | Pass::Call { origin }) => {
+                    guard::with_cors(bad_request(), &origin)
+                }
+            };
+            let _ = response.write_to(&mut stream);
+            return;
+        }
+    };
+    let response = match guard::check(&req, port, &cfg.origins) {
+        Err(why) => guard::refused(why, &req),
+        Ok(Pass::Preflight { origin }) => guard::preflight(&origin),
+        Ok(Pass::Call { origin }) => guard::with_cors(routes::route(&req, cfg), &origin),
+    };
+    let _ = response.write_to(&mut stream);
+    let _ = stream.flush();
+}
+
+/// The `bad_request` answer for a body that is too large or not JSON.
+pub fn bad_request() -> Response {
+    routes::error(ErrorCode::BadRequest)
+}

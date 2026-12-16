@@ -1,0 +1,6 @@
+# The C runtime is linked in, so a clean PC needs nothing extra (plan §3, C-4).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+CARGO_INCREMENTAL = "0"
