@@ -1,0 +1,1 @@
+{ "def": "hello", "value": { "app": "offcut-helper", "version": "0.1.0", "api": 1, "api_minor": 0, "features": ["captions", "stills", "part", "ranges"], "caps": { "max_duration_ms": 14400000, "max_bytes": 17179869184 }, "free_bytes": 15032385536, "tools": { "ytdlp": "2026.12.12", "deno": "2.9.8", "ffmpeg": "8.0" }, "busy": false, "update": { "state": "none" } } }

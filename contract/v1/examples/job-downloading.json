@@ -1,0 +1,1 @@
+{ "def": "jobState", "value": { "job_id": "9a1e7c3b5d2f4e6a8b0c1d3e5f7a9b2c", "probe_id": "5f0c2a9e4b7d4c1e8a3f6b9d0e2c4a61", "state": "downloading", "phase": "video", "bytes_done": 104857600, "bytes_total": 1183500286, "speed_bps": 4700000, "eta_ms": 229000, "height": 1080, "fps": 25, "codec": "avc1", "audio_language": "en", "files": [], "error": null } }

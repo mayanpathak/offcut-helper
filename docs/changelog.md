@@ -72,3 +72,14 @@
 - **Plan changes** (`docs/plan.md`): `targetAddressSpace: "loopback"` on every call and one retry after the prompt (the audit's "not needed" is replaced); polling after the link for at least 60 s; the link registered by the installer only; `hello` gains `free_bytes`; the install card has three steps per browser (D-2's wording); the page stores the video in place from a worker; the new-user test moves to H13.
 - **Not tested:** Windows 10, Smart App Control, another antivirus, Brave (H17's VM covers the first two); more than 5.4 GB stored at once.
 - Tests: the program's checks above, run by hand (a trial; no product code yet).
+
+## Entry 6 — H2: contract v1 frozen (2026-12-17)
+- **`docs/contract-v1.md`** is the contract between an Offcut page and the helper: where the helper listens (127.0.0.1; ports 38917, 41873, 46391), the checks on every call (`Host`, `Origin`, the header `X-Offcut-Helper: 1`, sizes), 30 error codes each with a status and an action, and the calls: `hello`, `update`, `probe`, thumbnail, captions and stills from the probe, jobs (whole video, one part, or up to 40 ranges), the progress stream, numbered files with byte ranges, `received`, cancel, and the reserved `release`.
+- It writes down what the trials proved: `targetAddressSpace: "loopback"` and one retry on the page's side; `free_bytes` in `hello`; captions with their measurements and cleaning rules; stills as sheets with a grid; ranges cut on fragment edges with their real times reported; the file's exact form, judged by Offcut's own `route_probe`.
+- **Tests without YouTube:** the fake yt-dlp and a fake YouTube, with 22 scripted video IDs covering every outcome a video can cause; the fake helper is the real helper started with `--fake`.
+- **Change rule:** v1 only grows (new fields, calls, feature names); anything else is `/v2`.
+- **`contract/v1/schema.json`** (JSON Schema), **18 example payloads** (15 that must pass, 3 that must be refused) and **`contract/v1/check.py`**, a checker that needs only Python's standard library and stops on any schema keyword it does not know.
+- Decided here (technical, inside the plan): the three ports; the header's name; v0.1's allowed origin `https://offcut-one.vercel.app` (read from Offcut's own host check); files numbered because ranges give several; progress as full state lines; three codes added to the plan's list (`bad_request`, `not_found`, `probe_expired`); 5 resume tries; uncollected files deleted after 30 minutes.
+- Left open for H7a, as a choice the contract does not see: whether whole videos are fetched by yt-dlp's downloader or by the helper's own fetcher.
+- `docs/plan.md` §4 now points to the contract and lists what it fixed beyond the old outline. `CLAUDE.md` names the contract.
+- Tests: `python contract/v1/check.py` → 18 of 18 examples behave as the contract says.

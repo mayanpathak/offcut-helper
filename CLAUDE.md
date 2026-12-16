@@ -32,6 +32,8 @@ A small Windows program the user installs once; it runs only when the Offcut pag
 - smart download is in the contract;
 - two trials first (H1 yt-dlp, H1b Windows and browser), then prompts H2–H17 (21 to write). The Offcut fitting F0–F6 is part of the "Link to Shorts" version's own plan.
 
+**The contract is frozen: `docs/contract-v1.md`** (schema, examples and checker in `contract/v1/`; run `python contract/v1/check.py`). From here v1 only grows. Both trials are done: `docs/trials/`.
+
 The kit, outside the repo: `C:/Users/Mayan/offcut-helper-kit/`.
 
 ## Rules carried from Offcut

@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "offcut-helper/contract/v1",
+  "title": "Offcut Helper contract v1",
+  "description": "Machine-readable form of docs/contract-v1.md. Answers allow extra fields (the contract grows by adding); requests are checked by the helper's own rules.",
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "ms": { "type": "integer", "minimum": 0 },
+    "bytes": { "type": "integer", "minimum": 0 },
+    "errorCode": {
+      "enum": [
+        "bad_request", "link_not_supported", "playlist", "not_found", "probe_expired",
+        "private", "age_restricted", "members_only", "unavailable", "geo_blocked", "drm",
+        "live", "upcoming", "too_long_pick_part", "no_supported_format",
+        "captions_unavailable", "stills_unavailable", "not_supported", "helper_busy",
+        "no_network", "bot_check", "rate_limited", "extract_failed",
+        "needs_update", "helper_outdated", "tool_blocked", "merge_failed", "disk_full",
+        "cancelled", "internal"
+      ]
+    },
+    "errorAction": {
+      "enum": ["pick_another", "retry", "update_helper", "free_disk", "pick_part", "drop_file", "none"]
+    },
+    "errorObject": {
+      "type": "object",
+      "required": ["code", "message", "action"],
+      "properties": {
+        "code": { "$ref": "#/$defs/errorCode" },
+        "message": { "type": "string", "minLength": 1 },
+        "action": { "$ref": "#/$defs/errorAction" },
+        "detail": { "type": "object" }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["error"],
+      "properties": { "error": { "$ref": "#/$defs/errorObject" } }
+    },
+    "hello": {
+      "type": "object",
+      "required": ["app", "version", "api", "api_minor", "features", "caps", "free_bytes", "tools", "busy", "update"],
+      "properties": {
+        "app": { "const": "offcut-helper" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "api": { "const": 1 },
+        "api_minor": { "type": "integer", "minimum": 0 },
+        "features": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "caps": {
+          "type": "object",
+          "required": ["max_duration_ms", "max_bytes"],
+          "properties": {
+            "max_duration_ms": { "$ref": "#/$defs/ms" },
+            "max_bytes": { "$ref": "#/$defs/bytes" }
+          }
+        },
+        "free_bytes": { "$ref": "#/$defs/bytes" },
+        "tools": {
+          "type": "object",
+          "required": ["ytdlp", "deno", "ffmpeg"],
+          "properties": {
+            "ytdlp": { "type": ["string", "null"] },
+            "deno": { "type": ["string", "null"] },
+            "ffmpeg": { "type": ["string", "null"] }
+          }
+        },
+        "busy": { "type": "boolean" },
+        "update": { "$ref": "#/$defs/update" },
+        "fake": { "type": "boolean" }
+      }
+    },
+    "update": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": { "enum": ["none", "available", "downloading", "ready", "failed"] },
+        "version": { "type": "string" }
+      }
+    },
+    "probeRequest": {
+      "type": "object",
+      "required": ["url"],
+      "properties": { "url": { "type": "string", "minLength": 1, "maxLength": 2000 } }
+    },
+    "probe": {
+      "type": "object",
+      "required": [
+        "probe_id", "video_id", "title", "channel", "duration_ms", "chapters", "heights",
+        "audio", "captions", "stills", "ranges", "thumbnail", "expires_at_ms"
+      ],
+      "properties": {
+        "probe_id": { "$ref": "#/$defs/id" },
+        "video_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" },
+        "title": { "type": "string" },
+        "channel": { "type": "string" },
+        "duration_ms": { "$ref": "#/$defs/ms" },
+        "chapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["title", "start_ms", "end_ms"],
+            "properties": {
+              "title": { "type": "string" },
+              "start_ms": { "$ref": "#/$defs/ms" },
+              "end_ms": { "$ref": "#/$defs/ms" }
+            }
+          }
+        },
+        "heights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["height", "fps", "codec", "bytes"],
+            "properties": {
+              "height": { "type": "integer", "minimum": 1 },
+              "fps": { "type": "number", "exclusiveMinimum": 0 },
+              "codec": { "type": "string" },
+              "bytes": { "$ref": "#/$defs/bytes" }
+            }
+          }
+        },
+        "audio": {
+          "type": "object",
+          "required": ["language", "is_original", "dubbed_languages"],
+          "properties": {
+            "language": { "type": ["string", "null"] },
+            "is_original": { "type": "boolean" },
+            "dubbed_languages": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "captions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["language", "kind"],
+            "properties": {
+              "language": { "type": "string" },
+              "kind": { "enum": ["auto", "creator"] }
+            }
+          }
+        },
+        "stills": { "type": "boolean" },
+        "ranges": { "type": "boolean" },
+        "thumbnail": { "type": "string", "pattern": "^/v1/probes/[0-9a-f]{32}/thumbnail$" },
+        "expires_at_ms": { "$ref": "#/$defs/ms" }
+      }
+    },
+    "word": {
+      "type": "object",
+      "required": ["text", "start_ms", "end_ms"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "start_ms": { "$ref": "#/$defs/ms" },
+        "end_ms": { "$ref": "#/$defs/ms" },
+        "speaker_change": { "type": "boolean" }
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": ["text", "start_ms", "end_ms"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "start_ms": { "$ref": "#/$defs/ms" },
+        "end_ms": { "$ref": "#/$defs/ms" }
+      }
+    },
+    "captions": {
+      "type": "object",
+      "required": [
+        "language", "kind", "word_timed", "words_count", "sentence_ends_per_100_words",
+        "speaker_marks", "tags_dropped", "covers_ms", "longest_gap_ms", "words", "lines"
+      ],
+      "properties": {
+        "language": { "type": "string" },
+        "kind": { "enum": ["auto", "creator"] },
+        "word_timed": { "type": "boolean" },
+        "words_count": { "type": "integer", "minimum": 0 },
+        "sentence_ends_per_100_words": { "type": "number", "minimum": 0 },
+        "speaker_marks": { "type": "integer", "minimum": 0 },
+        "tags_dropped": { "type": "integer", "minimum": 0 },
+        "covers_ms": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/ms" }, { "$ref": "#/$defs/ms" }],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "longest_gap_ms": { "$ref": "#/$defs/ms" },
+        "words": { "type": "array", "items": { "$ref": "#/$defs/word" } },
+        "lines": { "type": "array", "items": { "$ref": "#/$defs/line" } }
+      }
+    },
+    "stills": {
+      "type": "object",
+      "required": ["tile_width", "tile_height", "columns", "rows", "interval_ms", "frames", "sheets", "format"],
+      "properties": {
+        "tile_width": { "type": "integer", "minimum": 1 },
+        "tile_height": { "type": "integer", "minimum": 1 },
+        "columns": { "type": "integer", "minimum": 1 },
+        "rows": { "type": "integer", "minimum": 1 },
+        "interval_ms": { "type": "integer", "minimum": 1 },
+        "frames": { "type": "integer", "minimum": 1 },
+        "sheets": { "type": "integer", "minimum": 1 },
+        "format": { "enum": ["image/webp", "image/jpeg"] }
+      }
+    },
+    "range": {
+      "type": "object",
+      "required": ["start_ms", "end_ms"],
+      "properties": {
+        "start_ms": { "$ref": "#/$defs/ms" },
+        "end_ms": { "$ref": "#/$defs/ms" }
+      }
+    },
+    "jobRequest": {
+      "type": "object",
+      "required": ["probe_id", "height", "accept", "max_duration_ms"],
+      "properties": {
+        "probe_id": { "$ref": "#/$defs/id" },
+        "height": { "enum": [1080, 720] },
+        "accept": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "max_duration_ms": { "type": "integer", "minimum": 1 },
+        "part": { "$ref": "#/$defs/range" },
+        "ranges": { "type": "array", "items": { "$ref": "#/$defs/range" }, "minItems": 1, "maxItems": 40 },
+        "audio_language": { "type": "string" }
+      },
+      "not": { "required": ["part", "ranges"] }
+    },
+    "jobFile": {
+      "type": "object",
+      "required": ["index", "path", "bytes", "duration_ms", "start_ms", "end_ms", "sha256"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "path": { "type": "string", "pattern": "^/v1/jobs/[0-9a-f]{32}/files/[0-9]+$" },
+        "bytes": { "$ref": "#/$defs/bytes" },
+        "duration_ms": { "$ref": "#/$defs/ms" },
+        "start_ms": { "$ref": "#/$defs/ms" },
+        "end_ms": { "$ref": "#/$defs/ms" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "jobState": {
+      "type": "object",
+      "required": [
+        "job_id", "probe_id", "state", "phase", "bytes_done", "bytes_total", "speed_bps", "eta_ms",
+        "height", "fps", "codec", "audio_language", "files", "error"
+      ],
+      "properties": {
+        "job_id": { "$ref": "#/$defs/id" },
+        "probe_id": { "$ref": "#/$defs/id" },
+        "state": { "enum": ["queued", "downloading", "joining", "ready", "failed", "cancelled"] },
+        "phase": { "enum": ["video", "audio", "ranges", null] },
+        "bytes_done": { "$ref": "#/$defs/bytes" },
+        "bytes_total": { "$ref": "#/$defs/bytes" },
+        "speed_bps": { "type": "integer", "minimum": 0 },
+        "eta_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "height": { "type": ["integer", "null"] },
+        "fps": { "type": ["number", "null"] },
+        "codec": { "type": ["string", "null"] },
+        "audio_language": { "type": ["string", "null"] },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/jobFile" } },
+        "error": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/errorObject" }] }
+      }
+    },
+    "jobs": {
+      "type": "object",
+      "required": ["jobs"],
+      "properties": { "jobs": { "type": "array", "items": { "$ref": "#/$defs/jobState" } } }
+    },
+    "eventLine": {
+      "anyOf": [
+        { "$ref": "#/$defs/jobState" },
+        { "type": "object", "required": ["keepalive"], "properties": { "keepalive": { "const": true } } }
+      ]
+    }
+  }
+}

@@ -4,7 +4,7 @@
 - **v2** (`39d2841`) took in the audit's findings and the founder's answers. Finding IDs in brackets (B-1, A-2 …) point into that report.
 - **v3** (this file) takes in the founder's brainstorm of the evening of 2026-12-16 (decisions D-24 to D-35) and the captions check run during it (changelog Entry 3). **The founder locked this plan on 2026-12-16.**
 
-The audit's claims about Offcut's code were re-checked and hold. Its claims about yt-dlp, Windows and browsers came from the web, so two trials measured them before any code relies on them. **Both are done and their results are written into this plan:** Trial A (H1), `docs/trials/h1-ytdlp.md`; Trial B (H1b), `docs/trials/h1b-windows-browser.md`. Next: H2, the contract.
+The audit's claims about Offcut's code were re-checked and hold. Its claims about yt-dlp, Windows and browsers came from the web, so two trials measured them before any code relies on them. **Both are done and their results are written into this plan:** Trial A (H1), `docs/trials/h1-ytdlp.md`; Trial B (H1b), `docs/trials/h1b-windows-browser.md`. **The contract is frozen (H2): `docs/contract-v1.md`.** Next: H3.
 
 ## 1. What we are building
 
@@ -113,28 +113,19 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 - **CI:** from H3. Windows runner, cache on, one push per batch, no real YouTube calls (a fake yt-dlp and stored samples).
 - **Kit (outside the repo):** `C:/Users/Mayan/offcut-helper-kit/`.
 
-## 4. The contract (outline; frozen in H2 after the trials)
+## 4. The contract
 
-1. **Discovery.** `GET /v1/hello` → `{ app, version, api: 1, api_minor, features[], caps: { max_duration_ms, max_bytes }, free_bytes, ytdlp, deno, ffmpeg }`. `free_bytes` is the real free space of the disk that holds the user's profile: the browser's own figure is made up ("used + 10 GiB"; H1b), so the page's room check reads this one. Three fixed ports. `POST /v1/update` asks the helper to update itself now. The page keeps a "lowest helper version I need" number.
-2. **Security.** As §3: `127.0.0.1` only; `Origin` required and matched; `Host` matched; the custom header; ordinary CORS.
-3. **Probe.** `POST /v1/probe { url }` → a probe ID, the video ID, title, channel, duration, chapters, heights offered with sizes and codecs, audio languages with the original marked, caption tracks, whether stills exist, and the thumbnail as a helper path (the page shows it as a `blob:` image; an outside image URL is blocked by Offcut's header). **The page decides whether the video fits**, so raising Offcut's limit needs no helper change.
-4. **Captions and stills, from the probe** (no job needed):
-   - `GET /v1/probes/{id}/captions?language=en` → `{ language, kind: auto | creator, word_timed, sentence_ends_per_100_words, speaker_marks, tags_dropped, covers_ms, longest_gap_ms, words: [{ text, start_ms, end_ms, speaker_change? }], lines: [{ text, start_ms, end_ms }] }`. Creator captions fill `lines` only.
-   - `GET /v1/probes/{id}/stills` → the sheets' grid; `GET /v1/probes/{id}/stills/{n}` → one sheet image.
-5. **Job.** `POST /v1/jobs { probe_id, height, accept: ["avc1", …], audio_language?, ranges?, parts, max_duration_ms }`. `GET /v1/jobs/{id}` and `GET /v1/jobs` give the state (to re-attach after a reload). `GET /v1/jobs/{id}/events` streams `phase`, `bytes`, `total`, `speed`, `eta`. `DELETE` cancels. A second job while one runs: `helper_busy` (D-34).
-6. **Results.**
-   - `GET …/file`: `Content-Length`, Range support, a checksum.
-   - `GET …/thumbnail`.
-   - `POST …/received` deletes the helper's copy.
-   - `POST …/release` is reserved for a later design where Offcut reads straight from the helper.
-7. **Output.** A normal MP4; the codec is one the page listed; one audio track (the original language); no re-encode; the title is never stored.
-8. **Errors**, each with a code, a user message and an action:
-   - the link: `link_not_supported`, `playlist`;
-   - the video: `private`, `age_restricted`, `members_only`, `unavailable`, `geo_blocked`, `drm`, `live`, `upcoming`, `too_long_pick_part`, `no_supported_format`;
-   - YouTube and the network: `no_network`, `bot_check`, `rate_limited`, `extract_failed`;
-   - the helper: `needs_update`, `helper_outdated`, `tool_blocked` (antivirus or Windows stopped a tool), `merge_failed`, `disk_full`, `helper_busy`, `not_supported`, `captions_unavailable`, `stills_unavailable`, `cancelled`, `internal`.
-   - Page-only states: permission denied, not installed, blocked by Windows.
-9. **Change rules.** v1 changes only by adding fields (`api_minor`, `features`). A breaking change is `/v2`.
+**Frozen in H2: `docs/contract-v1.md`**, with its schema, examples and checker in `contract/v1/`. That file is the contract; this section only lists what it fixed beyond the outline this plan carried before:
+
+- **Ports** 38917, 41873, 46391. **Header** `X-Offcut-Helper: 1`. **Allowed origin** in v0.1: `https://offcut-one.vercel.app` (debug builds add localhost).
+- **Calls:** `GET /v1/hello`, `POST /v1/update`, `POST /v1/probe`, `GET /v1/probes/{id}/thumbnail`, `…/captions`, `…/stills`, `…/stills/{n}`, `POST /v1/jobs`, `GET /v1/jobs`, `GET /v1/jobs/{id}`, `…/events`, `…/files/{n}`, `POST …/received`, `DELETE /v1/jobs/{id}`, `POST …/release` (reserved).
+- **Files are numbered** (`…/files/{n}`): a job with several ranges delivers one file per range. A job takes a whole video, one `part`, or up to 40 `ranges`.
+- **Progress** is a stream of full state lines (`application/x-ndjson`), so a broken stream loses nothing.
+- **`hello`** carries `features`, `caps`, `free_bytes`, the tools' versions, `busy` and the update state.
+- **Three codes added** to the outline's list: `bad_request`, `not_found`, `probe_expired`. 30 codes in all, each with a status and an action.
+- **The helper's own rules:** up to 5 resume tries; an uncollected file is deleted after 30 minutes; a range is cut on fragment edges (up to about 6 s early and late), its real times reported.
+- **The fake helper is the real helper started with `--fake`** (the fake yt-dlp and a fake YouTube inside it; 22 scripted video IDs), so Offcut's browser test meets the real server.
+- **Change rule:** v1 only grows; anything else is `/v2`.
 
 ## 5. Prompts
 
@@ -145,8 +136,8 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | 0 | H0, H0b, H0c | Plan v1; plan v2; this plan v3 (done) |
 | | H1 | **Trial A, yt-dlp on this PC: done**, report in `docs/trials/h1-ytdlp.md`. Measured: the format string; four real downloads judged by Offcut's `route_probe`; speeds; three ways to fetch a part; the refusal signals; yt-dlp's start time; the signature files; the storyboard images; the time to captions; automatic words against a creator's captions. |
 | | H1b | **Trial B, Windows and the browser: done**, report in `docs/trials/h1b-windows-browser.md`. Run in the founder's own account (the new-user test moved to H13 by the founder's decision), Chrome 159 and Edge 159: the download and SmartScreen warnings, the device-access prompt, the link launch, 4.4 GB into OPFS with disk peaks, the start time. Sources: `trials/h1b/`. |
-| | H2 | Contract v1 frozen: schemas, the fake helper's behaviour, the fake yt-dlp's behaviour. |
-| 1 | H3 | Workspace, `hello`, the Origin/Host/header checks with their tests, ports, the fake yt-dlp, the lean CI workflow. |
+| | H2 | **Contract v1 frozen: done.** `docs/contract-v1.md`, `contract/v1/schema.json`, 18 example payloads and a checker; the fake helper's and the fake yt-dlp's behaviour (§10, §11 of the contract). |
+| 1 | H3 | Workspace, `hello`, the Origin/Host/header checks with their tests, ports, the fake yt-dlp, the lean CI workflow. Answers are checked against `contract/v1/schema.json`. |
 | | H4 | Test page in the order of D-25: paste → details, captions and stills appear → progress → stream into OPFS → an `onFile` stand-in. |
 | | H5 | Tray, single instance, the exact link handler (registered by the installer, H13; a developer switch registers it before then), the idle rules. |
 | 2 | H6 | Probe and the error map (from H1's real signals), cached. |

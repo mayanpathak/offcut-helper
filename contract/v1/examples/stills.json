@@ -1,0 +1,1 @@
+{ "def": "stills", "value": { "tile_width": 320, "tile_height": 180, "columns": 3, "rows": 3, "interval_ms": 10000, "frames": 1195, "sheets": 133, "format": "image/webp" } }

@@ -1,0 +1,1 @@
+{ "def": "captions", "value": { "language": "en", "kind": "creator", "word_timed": false, "words_count": 7, "sentence_ends_per_100_words": 14.3, "speaker_marks": 0, "tags_dropped": 0, "covers_ms": [500, 3900], "longest_gap_ms": 3400, "words": [], "lines": [ { "text": "Outside sensory experience can't really impact us.", "start_ms": 500, "end_ms": 3900 } ] } }

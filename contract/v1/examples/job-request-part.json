@@ -1,0 +1,1 @@
+{ "def": "jobRequest", "value": { "probe_id": "5f0c2a9e4b7d4c1e8a3f6b9d0e2c4a61", "height": 720, "accept": ["avc1"], "max_duration_ms": 2700000, "part": { "start_ms": 5400000, "end_ms": 8040000 } } }
