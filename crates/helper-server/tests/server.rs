@@ -193,7 +193,8 @@ fn unknown_paths_and_unbuilt_calls_answer_the_contracts_errors() {
     assert_eq!(a.status, 404);
     assert_eq!(a.json()["error"]["code"], "not_found");
     assert_eq!(a.header("Access-Control-Allow-Origin").as_deref(), Some(O));
-    let b = good(port, "/v1/jobs");
+    // Collecting a file comes with H8: until then, `not_supported`.
+    let b = good(port, &format!("/v1/jobs/{}/files/0", "a".repeat(32)));
     assert_eq!(b.status, 501);
     assert_eq!(b.json()["error"]["code"], "not_supported");
     assert_eq!(b.json()["error"]["action"], "none");

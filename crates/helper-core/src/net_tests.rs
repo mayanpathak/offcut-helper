@@ -49,7 +49,11 @@ fn scripted(head: &str) -> Vec<u8> {
                 .lines()
                 .find(|l| l.to_ascii_lowercase().starts_with("user-agent:"))
                 .unwrap_or("none");
-            reply("206 Partial Content", "", &format!("{range}|{agent}"))
+            reply(
+                "206 Partial Content",
+                "Content-Range: bytes 10-19/5000\r\n",
+                &format!("{range}|{agent}"),
+            )
         }
         "/moved" => reply("302 Found", "Location: /hello\r\n", ""),
         "/away" => reply("302 Found", "Location: https://evil.example/x\r\n", ""),
@@ -82,7 +86,7 @@ fn a_plain_get_reads_status_type_length_and_body() {
     let r = client()
         .get(&format!("http://127.0.0.1:{port}/hello"), None, &[])
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(r.content_length, Some(5));
+    assert_eq!((r.content_length, r.range_total), (Some(5), None));
 }
 
 #[test]
@@ -97,6 +101,7 @@ fn the_range_and_extra_headers_are_sent() {
     let _ = r.read_to_string(&mut text);
     assert_eq!(r.status, 206);
     assert_eq!(text, "Range: bytes=10-19|User-Agent: Mozilla/5.0 test");
+    assert_eq!(r.range_total, Some(5000));
     let mut open = client()
         .get(&url, Some((7, None)), &[])
         .unwrap_or_else(|e| panic!("{e}"));
@@ -179,6 +184,14 @@ fn each_mode_fetches_only_its_own_hosts() {
     }
     assert!(loopback.target("http://127.0.0.1:5000/media/x").is_ok());
     assert!(loopback.target("http://localhost:5000/media/x").is_err());
+}
+
+#[test]
+fn a_content_range_gives_its_total() {
+    assert_eq!(range_total("bytes 0-9/1183500286"), Some(1_183_500_286));
+    assert_eq!(range_total("bytes */200"), Some(200));
+    assert_eq!(range_total("bytes 0-9/*"), None);
+    assert_eq!(range_total("items 0-9/10"), None);
 }
 
 #[test]

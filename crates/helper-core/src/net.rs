@@ -19,11 +19,11 @@ use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
     WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DISABLE_FEATURE,
     WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
-    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
-    WinHttpSetTimeouts,
+    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_QUERY_CONTENT_TYPE,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
 
 /// Where a client may fetch from.
@@ -110,6 +110,8 @@ pub struct Response {
     pub status: u16,
     pub content_type: Option<String>,
     pub content_length: Option<u64>,
+    /// The whole file's size from a `206`'s `Content-Range: bytes a-b/total`.
+    pub range_total: Option<u64>,
     request: Handle,
     _connect: Handle,
     _session: Arc<Handle>,
@@ -315,6 +317,7 @@ impl Client {
             status: 0,
             content_type: None,
             content_length: None,
+            range_total: None,
             request,
             _connect: connect,
             _session: Arc::clone(&self.session),
@@ -326,6 +329,9 @@ impl Client {
         response.content_length = response
             .header_text(WINHTTP_QUERY_CONTENT_LENGTH)
             .and_then(|s| s.trim().parse().ok());
+        response.range_total = response
+            .header_text(WINHTTP_QUERY_CONTENT_RANGE)
+            .and_then(|s| range_total(&s));
         Ok(response)
     }
 }
@@ -390,6 +396,17 @@ impl Read for Response {
         }
         Ok(got as usize)
     }
+}
+
+/// The total of `bytes a-b/total`; `None` for `*` or anything else.
+pub fn range_total(value: &str) -> Option<u64> {
+    value
+        .trim()
+        .strip_prefix("bytes ")?
+        .rsplit_once('/')?
+        .1
+        .parse()
+        .ok()
 }
 
 /// YouTube's own hosts (contract §9).

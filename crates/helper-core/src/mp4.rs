@@ -1,5 +1,6 @@
 //! Just enough of MP4 for YouTube's files (H1 §4): the top-level boxes, the
-//! index (`sidx`), and the fragments' times when a file has no index.
+//! index (`sidx`), and the fragments' times when a file has no index; and
+//! the length of a joined file, from its `moov`.
 
 /// A top-level box: its type, where it starts, its whole size and its
 /// header's size.
@@ -140,6 +141,53 @@ pub fn covering(frags: &[Fragment], from_ms: u64, to_ms: u64) -> &[Fragment] {
     frags.get(first..=last).unwrap_or(&[])
 }
 
+/// The largest `moov` read (a 3-hour file's is a few MB).
+const MOOV_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// The length of a normal MP4 file in milliseconds, from `moov/mvhd`,
+/// walking the top-level boxes with seeks (the data is never read).
+/// `None` if the file has no readable `moov`.
+pub fn movie_duration_ms(path: &std::path::Path) -> std::io::Result<Option<u64>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut at = 0u64;
+    while at + 8 <= len {
+        let mut head = [0u8; 16];
+        f.seek(SeekFrom::Start(at))?;
+        let n = f.read(&mut head)?;
+        let Some(b) = top_boxes(&head[..n], at).into_iter().next() else {
+            return Ok(None);
+        };
+        if &b.kind == b"moov" {
+            if b.size > MOOV_LIMIT || at + b.size > len {
+                return Ok(None);
+            }
+            let mut moov = vec![0u8; usize::try_from(b.size).unwrap_or(0)];
+            f.seek(SeekFrom::Start(at))?;
+            f.read_exact(&mut moov)?;
+            return Ok(mvhd_ms(&moov[b.head as usize..]));
+        }
+        at += b.size;
+    }
+    Ok(None)
+}
+
+/// The duration in `mvhd` (a child of `moov`), in milliseconds.
+fn mvhd_ms(children: &[u8]) -> Option<u64> {
+    let b = top_boxes(children, 0)
+        .into_iter()
+        .find(|b| &b.kind == b"mvhd")?;
+    let start = usize::try_from(b.at + b.head).ok()?;
+    let body = children.get(start..usize::try_from(b.at + b.size).ok()?)?;
+    let (scale, duration) = match body.first()? {
+        0 if body.len() >= 20 => (be32(body, 12), u64::from(be32(body, 16))),
+        1 if body.len() >= 32 => (be32(body, 20), be64(body, 24)),
+        _ => return None,
+    };
+    (scale > 0).then(|| duration * 1000 / u64::from(scale))
+}
+
 pub fn be32(buf: &[u8], at: usize) -> u32 {
     buf.get(at..at + 4)
         .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
@@ -202,6 +250,24 @@ mod tests {
         assert_eq!(edge.len(), 1);
         let all = covering(&frags, 0, 50_000);
         assert_eq!(all.len(), 10);
+    }
+
+    #[test]
+    fn a_joined_file_tells_its_length_and_a_fragmented_one_none() {
+        let dir = std::env::temp_dir();
+        let joined = dir.join(format!("mp4-joined-{}.mp4", std::process::id()));
+        let frag = dir.join(format!("mp4-frag-{}.mp4", std::process::id()));
+        let stand_in = fake_ytdlp::media::joined_stand_in(720, 30);
+        assert!(std::fs::write(&joined, stand_in).is_ok());
+        assert!(std::fs::write(&frag, fake("FAKEnoindx1", "136")).is_ok());
+        let ms = movie_duration_ms(&joined).ok().flatten().unwrap_or(0);
+        assert!((9_900..=10_100).contains(&ms), "{ms}");
+        // The fragmented file's `moov` holds no length (its `mvhd` says 0 or
+        // nothing): the join never hands such a file on.
+        assert!(movie_duration_ms(&frag).ok().flatten().unwrap_or(0) < 1000);
+        assert!(movie_duration_ms(&dir.join("no-such-file.mp4")).is_err());
+        let _ = std::fs::remove_file(&joined);
+        let _ = std::fs::remove_file(&frag);
     }
 
     #[test]

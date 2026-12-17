@@ -1,5 +1,5 @@
-//! The two Windows calls the helper needs: random bytes and free disk space.
-//! The only `unsafe` code in the helper lives here.
+//! The Windows calls the helper needs: random bytes, free disk space and
+//! SHA-256. With `net.rs`, the only `unsafe` code in `helper-core`.
 #![allow(unsafe_code)]
 
 use std::ffi::OsStr;
@@ -7,7 +7,8 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::Security::Cryptography::{
-    BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+    BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+    BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptGenRandom, BCryptHashData,
 };
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
@@ -69,6 +70,81 @@ pub fn profile_dir() -> std::path::PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+/// A SHA-256 being computed, by Windows' own CNG.
+#[derive(Debug)]
+pub struct Sha256 {
+    handle: BCRYPT_HASH_HANDLE,
+}
+
+fn status(what: &str, s: i32) -> std::io::Result<()> {
+    if s < 0 {
+        Err(std::io::Error::other(format!("{what} failed: {s:#x}")))
+    } else {
+        Ok(())
+    }
+}
+
+impl Sha256 {
+    pub fn new() -> std::io::Result<Self> {
+        let mut handle: BCRYPT_HASH_HANDLE = std::ptr::null_mut();
+        // SAFETY: the SHA-256 pseudo-handle needs no provider; the hash object
+        // is allocated by CNG (null buffer, length 0); no secret.
+        let s = unsafe {
+            BCryptCreateHash(
+                BCRYPT_SHA256_ALG_HANDLE,
+                &mut handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+                0,
+                0,
+            )
+        };
+        status("BCryptCreateHash", s)?;
+        Ok(Self { handle })
+    }
+
+    pub fn update(&mut self, data: &[u8]) -> std::io::Result<()> {
+        for piece in data.chunks(u32::MAX as usize) {
+            // SAFETY: live hash handle; `piece` is readable for its length.
+            let s = unsafe { BCryptHashData(self.handle, piece.as_ptr(), piece.len() as u32, 0) };
+            status("BCryptHashData", s)?;
+        }
+        Ok(())
+    }
+
+    /// The digest as 64 lowercase hex characters.
+    pub fn finish(self) -> std::io::Result<String> {
+        let mut out = [0u8; 32];
+        // SAFETY: live hash handle; `out` is exactly SHA-256's 32 bytes.
+        let s = unsafe { BCryptFinishHash(self.handle, out.as_mut_ptr(), out.len() as u32, 0) };
+        status("BCryptFinishHash", s)?;
+        Ok(out.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from BCryptCreateHash and is freed once.
+        unsafe { BCryptDestroyHash(self.handle) };
+    }
+}
+
+/// The SHA-256 of a file, read in 1 MB pieces.
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new()?;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return h.finish();
+        }
+        h.update(&buf[..n])?;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +165,29 @@ mod tests {
     fn free_bytes_of_the_profile_disk_is_real() {
         let free = free_bytes(&profile_dir()).unwrap_or(0);
         assert!(free > 0);
+    }
+
+    #[test]
+    fn sha256_matches_the_known_digests() {
+        let digest = |parts: &[&[u8]]| {
+            let mut h = Sha256::new().unwrap_or_else(|e| panic!("{e}"));
+            for p in parts {
+                assert!(h.update(p).is_ok());
+            }
+            h.finish().unwrap_or_default()
+        };
+        assert_eq!(
+            digest(&[]),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            digest(&[b"ab", b"c"]),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let file = std::env::temp_dir().join(format!("sha-{}.bin", std::process::id()));
+        assert!(std::fs::write(&file, b"abc").is_ok());
+        assert_eq!(sha256_file(&file).ok(), Some(digest(&[b"abc"])));
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

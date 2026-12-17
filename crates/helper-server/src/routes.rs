@@ -6,8 +6,8 @@ use helper_core::hello::Hello;
 use helper_core::sys;
 use serde_json::Value;
 
-use crate::Config;
 use crate::http::{Request, Response};
+use crate::{Config, jobs};
 
 /// What the helper can do in this build (contract §4, `features`).
 pub const FEATURES: &[&str] = &["captions", "stills"];
@@ -22,7 +22,13 @@ pub fn route(req: &Request, cfg: &Config) -> Response {
         ("GET", ["v1", "probes", id, "captions"]) => captions(req, id, cfg),
         ("GET", ["v1", "probes", id, "stills"]) => stills(id, cfg),
         ("GET", ["v1", "probes", id, "stills", n]) => sheet(id, n, cfg),
-        ("GET" | "POST", ["v1", "jobs"]) => error(ErrorCode::NotSupported),
+        ("POST", ["v1", "jobs"]) => jobs::create(req, cfg),
+        ("GET", ["v1", "jobs"]) => jobs::list(cfg),
+        ("GET", ["v1", "jobs", id]) => jobs::state(id, cfg),
+        ("GET", ["v1", "jobs", id, "events"]) => jobs::events(id, cfg),
+        // Reserved for a later design (contract §7).
+        ("POST", ["v1", "jobs", _, "release"]) => error(ErrorCode::NotSupported),
+        // Files, `received` and cancelling come with H7b and H8.
         (_, ["v1", "jobs", ..]) => error(ErrorCode::NotSupported),
         _ => error(ErrorCode::NotFound),
     }
@@ -40,7 +46,8 @@ fn hello(cfg: &Config) -> Response {
     let free = cfg
         .free_bytes_override
         .unwrap_or_else(|| sys::free_bytes(&sys::profile_dir()).unwrap_or(0));
-    let mut h = Hello::new(FEATURES.to_vec(), free, cfg.engine.versions(), false);
+    let busy = cfg.engine.jobs.busy();
+    let mut h = Hello::new(FEATURES.to_vec(), free, cfg.engine.versions(), busy);
     if cfg.fake {
         h.fake = Some(true);
     }
@@ -86,11 +93,7 @@ fn thumbnail(id: &str, cfg: &Config) -> Response {
         .and_then(|id| cfg.engine.probes.get(id))
         .and_then(|p| cfg.engine.thumbnail(&p));
     match found {
-        Ok(t) => Response {
-            status: 200,
-            headers: vec![("Content-Type".into(), t.0.clone())],
-            body: t.1.clone(),
-        },
+        Ok(t) => Response::bytes(200, Some(&t.0), t.1.clone()),
         Err(code) => error(code),
     }
 }
@@ -153,11 +156,7 @@ fn sheet(id: &str, n: &str, cfg: &Config) -> Response {
         cfg.engine.still_sheet(&p, n)
     });
     match found {
-        Ok(image) => Response {
-            status: 200,
-            headers: vec![("Content-Type".into(), image.0.clone())],
-            body: image.1.clone(),
-        },
+        Ok(image) => Response::bytes(200, Some(&image.0), image.1.clone()),
         Err(code) => error(code),
     }
 }

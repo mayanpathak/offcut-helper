@@ -1,6 +1,6 @@
 //! The helper's working parts, shared by the server's threads: where the
-//! details come from, the HTTP client, the tools, the probes (and, from
-//! H7a, the jobs).
+//! details come from, the HTTP client, the tools, the probes and the jobs
+//! (started in `worker.rs`).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,7 +10,11 @@ use serde_json::Value;
 
 use crate::captions;
 use crate::details::{self, Details};
+use crate::events::KEEPALIVE;
+use crate::fetch::PIECE_BYTES;
 use crate::hello;
+use crate::job::JobStore;
+use crate::join::Joiner;
 use crate::mp4::{IndexAt, find_index};
 use crate::net::{Client, NetError};
 use crate::probe::{Image, Probe, ProbeStore, SHEETS_KEPT};
@@ -19,17 +23,23 @@ use crate::tools::Tools;
 use crate::ytdlp::Source;
 use crate::{Activity, ErrorCode, link};
 
-/// The waits the helper makes before its one retry (plan §3). Tests set them to nothing.
+/// The helper's waits and sizes. Tests shorten them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timing {
-    /// Before retrying a bot check or "too many requests".
+    /// Before retrying a bot check or "too many requests" (plan §3).
     pub retry_pause: Duration,
+    /// The longest silence on an event stream (contract §7: at most 15 s).
+    pub keepalive: Duration,
+    /// The size of one ranged request for media.
+    pub piece_bytes: u64,
 }
 
 impl Default for Timing {
     fn default() -> Self {
         Self {
             retry_pause: Duration::from_secs(5),
+            keepalive: KEEPALIVE,
+            piece_bytes: PIECE_BYTES,
         }
     }
 }
@@ -54,6 +64,9 @@ pub struct Engine {
     /// The helper's own folder (jobs, caches).
     pub data_dir: PathBuf,
     pub probes: ProbeStore,
+    pub jobs: JobStore,
+    /// How video and sound are joined (ffmpeg, or `--fake`'s stand-in).
+    pub joiner: Joiner,
     pub timing: Timing,
     pub activity: Arc<Activity>,
     versions: Mutex<hello::Tools>,
@@ -67,12 +80,15 @@ impl Engine {
         data_dir: PathBuf,
         activity: Arc<Activity>,
     ) -> Self {
+        let joiner = tools.ffmpeg.clone().map_or(Joiner::Missing, Joiner::Ffmpeg);
         Self {
             source,
             net,
             tools,
             data_dir,
             probes: ProbeStore::default(),
+            jobs: JobStore::default(),
+            joiner,
             timing: Timing::default(),
             activity,
             versions: Mutex::new(hello::Tools::default()),

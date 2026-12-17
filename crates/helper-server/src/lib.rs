@@ -7,6 +7,7 @@
 pub mod fake;
 pub mod guard;
 pub mod http;
+pub mod jobs;
 pub mod routes;
 
 use std::io::Write;
@@ -29,6 +30,9 @@ pub const MAX_CONNECTIONS: usize = 32;
 
 /// How long a client may take to send its request.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one write may wait for a page that stopped reading.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -124,6 +128,7 @@ pub fn serve(listener: TcpListener, port: u16, cfg: Config) {
 pub fn handle(mut stream: TcpStream, port: u16, cfg: &Config) {
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let req = match http::read_request(&mut stream) {
         Ok(r) => r,
         Err(ReadError::Closed) => return,

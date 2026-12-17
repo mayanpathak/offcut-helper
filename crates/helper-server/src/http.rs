@@ -2,7 +2,8 @@
 //!
 //! Strict on purpose: a request head of at most 16 KB, a body only by
 //! `Content-Length` (at most 16 KB), no chunked bodies, one request per
-//! connection (`Connection: close`).
+//! connection (`Connection: close`). An answer is either bytes or a stream
+//! written straight to the connection (job events, files).
 
 use std::io::{Read, Write};
 
@@ -134,28 +135,55 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A body written by the route itself after the head.
+pub type Writer = Box<dyn FnOnce(&mut dyn Write) -> std::io::Result<()> + Send>;
+
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// When set, written after the head in place of `body`, with no
+    /// `Content-Length` but the route's own.
+    pub stream: Option<Writer>,
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Response")
+            .field("status", &self.status)
+            .field("headers", &self.headers)
+            .field("body", &self.body.len())
+            .field("stream", &self.stream.is_some())
+            .finish()
+    }
 }
 
 impl Response {
     pub fn empty(status: u16) -> Self {
+        Self::bytes(status, None, Vec::new())
+    }
+
+    pub fn bytes(status: u16, content_type: Option<&str>, body: Vec<u8>) -> Self {
         Self {
             status,
-            headers: Vec::new(),
-            body: Vec::new(),
+            headers: content_type
+                .map(|t| vec![("Content-Type".to_string(), t.to_string())])
+                .unwrap_or_default(),
+            body,
+            stream: None,
         }
     }
 
     pub fn json(status: u16, value: &serde_json::Value) -> Self {
         let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
+        Self::bytes(status, Some("application/json"), body)
+    }
+
+    /// An answer whose body `write` produces as it goes.
+    pub fn streamed(status: u16, content_type: &str, write: Writer) -> Self {
         Self {
-            status,
-            headers: vec![("Content-Type".into(), "application/json".into())],
-            body,
+            stream: Some(write),
+            ..Self::bytes(status, Some(content_type), Vec::new())
         }
     }
 
@@ -164,17 +192,23 @@ impl Response {
         self
     }
 
-    pub fn write_to(&self, out: &mut impl Write) -> std::io::Result<()> {
+    pub fn write_to(self, out: &mut impl Write) -> std::io::Result<()> {
         let mut head = format!("HTTP/1.1 {} {}\r\n", self.status, reason(self.status));
         for (k, v) in &self.headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
-        head.push_str(&format!(
-            "Content-Length: {}\r\nConnection: close\r\n\r\n",
-            self.body.len()
-        ));
+        if self.stream.is_none() {
+            head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
+        }
+        head.push_str("Connection: close\r\n\r\n");
         out.write_all(head.as_bytes())?;
-        out.write_all(&self.body)?;
+        match self.stream {
+            Some(write) => {
+                out.flush()?;
+                write(out)?;
+            }
+            None => out.write_all(&self.body)?,
+        }
         out.flush()
     }
 }
@@ -288,5 +322,20 @@ mod tests {
         assert!(text.starts_with("HTTP/1.1 204 No Content\r\n"));
         assert!(text.contains("Vary: Origin\r\n"));
         assert!(text.ends_with("Content-Length: 0\r\nConnection: close\r\n\r\n"));
+    }
+
+    #[test]
+    fn a_streamed_answer_has_no_length_of_its_own() {
+        let mut out = Vec::new();
+        let r = Response::streamed(
+            200,
+            "application/x-ndjson",
+            Box::new(|w| w.write_all(b"{}\n{}\n")),
+        );
+        assert!(r.write_to(&mut out).is_ok());
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("Content-Type: application/x-ndjson\r\n"));
+        assert!(!text.contains("Content-Length"));
+        assert!(text.ends_with("Connection: close\r\n\r\n{}\n{}\n"));
     }
 }

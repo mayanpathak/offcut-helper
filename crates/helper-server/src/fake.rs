@@ -10,6 +10,7 @@ use fake_ytdlp::youtube::FakeYouTube;
 use helper_core::Activity;
 use helper_core::engine::{Engine, Timing};
 use helper_core::hello;
+use helper_core::join::Joiner;
 use helper_core::net::{Client, Mode};
 use helper_core::tools::Tools;
 use helper_core::ytdlp::Source;
@@ -33,7 +34,9 @@ pub fn engine(
     );
     engine.timing = Timing {
         retry_pause: Duration::from_millis(200),
+        ..Timing::default()
     };
+    engine.joiner = Joiner::StandIn(fake_ytdlp::media::joined_stand_in);
     engine.set_versions(hello::Tools {
         ytdlp: Some(fake_ytdlp::VERSION.to_string()),
         deno: None,
