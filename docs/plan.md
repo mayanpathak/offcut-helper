@@ -154,7 +154,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H14 | **Done** (the founder's backup of the signing key is owed; `docs/updates.md`). Signed manifest, the helper's own update, verified and pinned yt-dlp and Deno, withdrawing a bad release, the Store switch. |
 | | H15 | **Done.** Logs with no links or titles, "Copy details". |
 | 5 | H16 | **Done.** R2 layout, the local release script and checklist (build, sign, upload, the antivirus scan), the rehearsal, the weekly real check: `docs/releasing.md`. |
-| | H17 | Fresh-machine tests (the VM: Windows 11 with Smart App Control, Windows 10), the 3-hour run, release v0.1. |
+| | H17 | **The 3-hour run and release v0.1: done** (version 0.1.1, public, lists 1 to 3 signed; `docs/trials/h17-release.md`). **Owed: the fresh-machine tests** (the VM: Windows 11 with Smart App Control, Windows 10), which wait for the Windows images. |
 
 ### Offcut fitting (7; now part of Offcut's "Link to Shorts" version, D-24)
 

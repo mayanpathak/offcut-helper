@@ -35,6 +35,8 @@ Everything is under one folder of Offcut's file host (Cloudflare R2), and nothin
 - The `r2.dev` address is the bucket's "public development URL". Cloudflare calls it rate-limited and meant for development: above "hundreds of requests a second" a caller gets `429`. A helper asks for two tiny files at most a few times a day, so this is far away; a burst of setup downloads would have to be very large to reach it.
 - **It is not cached by Cloudflare.** Every download reads the file straight from the bucket, so a replaced list is seen at once (R2 promises that a reader sees the newest file immediately). The cache headers above are still stored and sent: they matter to browsers, and to a real domain if one is put in front later.
 - Cost: downloads are free. The free allowance is 10 GB stored, 1 million uploads or listings and 10 million downloads a month. One release adds about 160 MB.
+- **Measured at the first release (2026-12-17, `docs/trials/h17-release.md`):** from the founder's PC the address served the 57 MB setup file at 0.23 to 1.3 MB/s (78 to 252 s for the whole file) on a line that did 5.5 MB/s elsewhere at the same minute. A new user may wait one to four minutes for the setup. A domain of Offcut's own in front of the bucket would be cached and faster; it is the founder's decision.
+- **It refuses Python's built-in download client by its name (`403`).** curl, browsers and the helper are answered. A script that checks the address uses curl.
 - **Known limit:** a helper knows this one address. Moving to a domain of Offcut's own later needs a helper release that knows the new address, published through the old one, which must keep working for helpers that have not updated yet.
 
 ## What is on the founder's PC
