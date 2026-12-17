@@ -43,7 +43,7 @@ Everything is under one folder of Offcut's file host (Cloudflare R2), and nothin
 |---|---|---|
 | The source | this repository, branch `build-v0.1` | a release is built from a commit, never from loose files |
 | The three tools, pinned | `C:/Users/Mayan/offcut-helper-kit/bundle-tools/` | must match `bundle/tools.lock` byte for byte |
-| Release folders | `C:/Users/Mayan/offcut-helper-kit/release/<name>/` | one per release, never reused; each has `release.txt`, the record of what was done |
+| Release folders | `C:/Users/Mayan/offcut-helper-kit/release/<name>/` | one per release, never reused; each has `release.txt` (the record of what was done), the source it was built from, and `bin/offcut-release.exe`: the signing tool of that very commit, which every later step uses |
 | **The record of serials** | `C:/Users/Mayan/offcut-helper-kit/release/signed-serials.txt` | one line for every list the founder's key ever signed. The signing tool refuses to sign without it, and refuses a serial that is not above the last line |
 | **The signing key** | `C:/Users/Mayan/offcut-helper-keys/manifest-private.txt` | two backup copies elsewhere. Opened only by `offcut-release sign` |
 | The file host's four secret values | the founder's | given to the upload step only, see step 7 |
@@ -59,7 +59,7 @@ Run in Git Bash, from the repository. `OUT` is a new folder, for example `C:/Use
 **2. Rehearse, if the update code or this script changed.** `tools/rehearse-release.sh` plays the whole story (release, self-update, an old list put back, a stranger's signature, a withdrawal, a yt-dlp pin) on this PC with a throwaway key, in about two minutes. The founder's key signs nothing in a rehearsal.
 
 **3. Build.** `tools/release.sh build <commit> OUT`
-- makes a clean copy of exactly that commit and builds from it;
+- makes a clean copy of exactly that commit and builds from it, **in a build folder of its own that starts empty** (and is removed afterwards), so nothing compiled earlier for any other source or version can reach a release;
 - stops unless the three tools match `bundle/tools.lock`;
 - builds the installer's helper (never the test build) and the setup file;
 - checks what it built: the helper refuses every test switch; its version is the commit's; the tools inside are the locked ones;

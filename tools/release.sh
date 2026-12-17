@@ -3,10 +3,10 @@
 # locally by one script from a clean checkout", H16). The steps and what the
 # founder does between them: docs/releasing.md. Run in Git Bash.
 #
-#   tools/release.sh build  <commit> <out>   clean checkout, tools against the lock, the
-#                                            installer's helper (never the test build), the
-#                                            setup, the files under their release names, the
-#                                            update list. Stops for the signature.
+#   tools/release.sh build  <commit> <out>   clean checkout, its own empty build folder, tools
+#                                            against the lock, the installer's helper (never the
+#                                            test build), the setup, the files under their release
+#                                            names, the update list. Stops for the signature.
 #   tools/release.sh relist <old out> <out>  a new list for files already released (to
 #                                            withdraw a version, or block or pin a yt-dlp)
 #   tools/release.sh scan   <out>            Microsoft Defender on every program file
@@ -41,9 +41,14 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 kit="${KIT:-C:/Users/Mayan/offcut-helper-kit}"
 key="${KEY:-C:/Users/Mayan/offcut-helper-keys/manifest-private.txt}"
 record="${RECORD:-$kit/release/signed-serials.txt}"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$kit/target}"
 export CARGO_INCREMENTAL=0
-tool="$CARGO_TARGET_DIR/release/offcut-release.exe"
+# The signing tool of the commit being released: built by `build` into the
+# release folder, and used from there by every later step.
+tool=""
+use_tool() {
+  tool="$1/bin/offcut-release.exe"
+  [ -f "$tool" ] || fail "$1 is not a release folder (no bin/offcut-release.exe)"
+}
 prefix="helper/v1"
 
 say()  { echo "release: $*"; }
@@ -131,8 +136,14 @@ build() {
 
   say "2/6 the setup (tools against bundle/tools.lock, the installer's helper)"
   [ -z "${HELPER_FEATURES:-}" ] || fail "HELPER_FEATURES is set ($HELPER_FEATURES): a release is never a test build"
+  # Its own, empty build folder: nothing compiled before, for any other
+  # source or version, can find its way into a release.
+  export CARGO_TARGET_DIR="$out/target"
   ( cd "$src" && tools/make-setup.sh "$out/build" ) | tail -2
   ( cd "$src" && cargo build --release --offline --locked -p release-tool ) 2>&1 | tail -1
+  mkdir -p "$out/bin"
+  cp "$CARGO_TARGET_DIR/release/offcut-release.exe" "$out/bin/offcut-release.exe"
+  use_tool "$out"
   local bundle="$out/build/bundle/Offcut Helper"
   local exe="$bundle/offcut-helper.exe"
   local version; version="$(head -1 "$out/build/bundle/bundle.txt" | sed 's/^Offcut Helper //' | tr -d '\r')"
@@ -156,6 +167,8 @@ build() {
   cp "$bundle/tools/ffmpeg.exe" "$out/$prefix/ffmpeg-$(lock "$src" ffmpeg_version).exe"
   cp "$setup" "$out/$prefix/OffcutHelperSetup-$version.exe"
   [ "$(sha "$out/$prefix/offcut-helper-$version.exe")" = "$(sha "$exe")" ] || fail "the helper's copy differs"
+  [ "$(sha "$exe")" = "$(sha "$CARGO_TARGET_DIR/release/offcut-helper.exe")" ] || fail "the helper in the setup is not the one this build made"
+  rm -rf "$out/target"
 
   say "5/6 the update list"
   {
@@ -177,6 +190,8 @@ relist() {
   [ ! -e "$out" ] || fail "$out already exists"
   old="$(cd "$old" && pwd)"
   mkdir -p "$out/$prefix"; out="$(cd "$out" && pwd)"
+  use_tool "$old"
+  cp -r "$old/bin" "$out/bin"
   "$tool" check "$old/$prefix/manifest.json" "$old/$prefix" > /dev/null || fail "the files in $old no longer fit their list"
   cp -r "$old/src" "$out/src"
   local f
@@ -208,6 +223,7 @@ sign() {
   local list="$out/$prefix/manifest.json"
   [ -f "$list" ] || fail "no list in $out"
   [ ! -f "$list.sig" ] || fail "this list is already signed"
+  use_tool "$out"
   "$tool" check "$list" "$out/$prefix"
   refuses_test_switches "$(ls "$out/$prefix"/offcut-helper-*.exe | tail -1)"
   "$tool" sign "$list" "$key" "$record"
@@ -303,6 +319,7 @@ public_state() {
 ready() {
   local out="$1" list="$out/$prefix/manifest.json"
   [ -f "$list" ] && [ -f "$list.sig" ] || fail "the list in $out is not signed yet"
+  use_tool "$out"
   "$tool" verify "$list" > /dev/null || fail "the list's signature is not the founder's"
   "$tool" check "$list" "$out/$prefix" > /dev/null || fail "the files no longer fit the list"
   refuses_test_switches "$(ls "$out/$prefix"/offcut-helper-*.exe | tail -1)"
@@ -363,6 +380,7 @@ public() {
   out="$(cd "$out" && pwd)"; list="$out/$prefix/manifest.json"
   local base; base="$(base_of "$out/src")"
   local dir="$out/public"
+  use_tool "$out"
   rm -rf "$dir"; mkdir -p "$dir"
   local what name bytes sum url f
   for f in manifest.json manifest.json.sig; do

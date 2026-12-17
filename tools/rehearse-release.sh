@@ -35,12 +35,14 @@ git ls-files -co --exclude-standard -z | xargs -0 cp --parents -t "$work/src"
 sed -i "0,/^version = \"$version\"/s//version = \"$next\"/" "$work/src/Cargo.toml"
 grep -q "^version = \"$next\"" "$work/src/Cargo.toml" || { echo "rehearse: the version was not changed" >&2; exit 1; }
 
-# The newer one first: both builds leave their program at the same place.
-( cd "$work/src" && cargo build --offline -p helper-app 2>&1 | tail -1 )
-cp "$CARGO_TARGET_DIR/debug/offcut-helper.exe" "$work/new/offcut-helper.exe"
+# The copy is built in a build folder of its own, removed afterwards: in a
+# shared one, what it leaves behind is taken for the real source's own the
+# day the real version reaches the same number (it happened: Entry 26).
+( cd "$work/src" && CARGO_TARGET_DIR="$work/target" cargo build --offline -p helper-app 2>&1 | tail -1 )
+cp "$work/target/debug/offcut-helper.exe" "$work/new/offcut-helper.exe"
+rm -rf "$work/src" "$work/target"
 cargo build --offline --locked -p helper-app -p release-tool 2>&1 | tail -1
 cp "$CARGO_TARGET_DIR/debug/offcut-helper.exe" "$work/old/offcut-helper.exe"
-rm -rf "$work/src"
 
 older=()
 [ ! -d "$work/yt-dlp-older" ] || older=("$(cygpath -m "$work/yt-dlp-older")")

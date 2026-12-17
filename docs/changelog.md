@@ -342,3 +342,14 @@
   - Clippy with warnings as errors and format: clean on the changed crate.
 - **Real calls:** none to YouTube. One download from GitHub (yt-dlp 2026.12.06, for the rehearsal). VirtualBox's installer was downloaded and checked (H17 uses it); nothing was installed.
 - **Not run:** the core, server and app tests (their code did not change); the upload (see above); the setup's install check (once, on the final files, in H17); CI (H17, the founder's yes for up to 2 runs).
+
+## Entry 26 — H16b: a release gets a build folder of its own (2026-12-17)
+- **What happened:** the rehearsal builds a copy of the source under the next version number (0.1.1) so that there is a real "newer helper" to update to. It built that copy into the build folder everything else shares, then deleted the copy. When the real source was then given version 0.1.1, the build tool took the copy's leftovers for the real source's own, and the build stopped at a file path that no longer existed. Nothing wrong was built or released; the build failed loudly. But the same sharing could, in a worse case, let something compiled for another source reach a release.
+- **The fix:**
+  - `tools/release.sh build` now compiles in **a build folder of its own, inside the release folder, empty at the start and removed at the end**. It also checks that the helper inside the setup is the very file that build made.
+  - The signing tool of the commit being released is kept in the release folder (`bin/offcut-release.exe`), and every later step (`sign`, `plan`, `upload`, `public`, `relist`) uses that one.
+  - `tools/rehearse-release.sh` builds its next-version copy in a build folder of its own and removes it.
+  - The shared build folder was cleared of this project's own leftovers.
+- **Tests:** the rehearsal again, **27 of 27**; the release build tried once more on a temporary local commit (never pushed, deleted): 34 libraries compiled from nothing, the setup and the list made, the build folder gone afterwards, an unsigned list refused by `plan`. The first 0.1.0 candidate (built before this fix) was deleted and is rebuilt from this commit.
+- **What this does not change:** the real downloads of this phase (the 3-hour run and the six parts, H17's report) ran on that first candidate. Its helper was compiled from a fresh copy of the same source (the log shows every one of the helper's own parts compiled anew), and the three tools are the same locked files.
+- **Real calls:** none.
