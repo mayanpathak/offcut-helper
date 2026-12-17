@@ -2,10 +2,16 @@
 //! browser with exactly `offcut-helper://start` (plan D-2, D-4). Every other
 //! switch is for developers and tests: a debug build, or a release built
 //! with the `fake` feature, accepts them; the installer's build refuses them.
+//!
+//! Two switches are in every build, for the setup program and the
+//! uninstaller (`control.rs`): `--quit-if-idle` and `--quit`. They never
+//! come with a link, so no page can use them.
 
 use std::time::Duration;
 
 use helper_core::IDLE_LIMIT;
+
+use crate::control::Ask;
 
 /// The one link the helper answers (the browser may add a trailing `/`).
 pub const START_LINK: &str = "offcut-helper://start";
@@ -33,6 +39,8 @@ pub struct Options {
     pub link_switch: Option<LinkSwitch>,
     /// `--link-key <name>`: the registry key the two switches above use.
     pub link_key: Option<String>,
+    /// `--quit-if-idle` / `--quit`: ask the running copy to quit, then exit.
+    pub quit: Option<Ask>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +83,7 @@ impl Default for Options {
             tray: true,
             link_switch: None,
             link_key: None,
+            quit: None,
         }
     }
 }
@@ -110,6 +119,18 @@ pub fn parse(args: &[String], dev: bool) -> Result<Options, ArgError> {
                 return Err(ArgError::BadLink);
             }
             o.by_link = true;
+            continue;
+        }
+        let ask = match a {
+            "--quit-if-idle" => Some(Ask::IfIdle),
+            "--quit" => Some(Ask::Now),
+            _ => None,
+        };
+        if ask.is_some() {
+            if o.quit.is_some() {
+                return Err(ArgError::Unknown(a.to_string()));
+            }
+            o.quit = ask;
             continue;
         }
         let takes_value = matches!(
@@ -155,6 +176,9 @@ pub fn parse(args: &[String], dev: bool) -> Result<Options, ArgError> {
             _ => return Err(ArgError::Unknown(a.to_string())),
         }
     }
+    if o.by_link && o.quit.is_some() {
+        return Err(ArgError::BadLink);
+    }
     if (o.origin.is_some() || o.free_bytes.is_some()) && !o.fake {
         return Err(ArgError::Unknown(
             "--origin and --free-bytes need --fake".into(),
@@ -170,6 +194,39 @@ mod tests {
     fn p(args: &[&str], dev: bool) -> Result<Options, ArgError> {
         let v: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         parse(&v, dev)
+    }
+
+    #[test]
+    fn the_setup_programs_switches_are_in_every_build_and_never_beside_a_link() {
+        for dev in [false, true] {
+            assert_eq!(
+                p(&["--quit-if-idle"], dev).map(|o| o.quit),
+                Ok(Some(Ask::IfIdle))
+            );
+            assert_eq!(p(&["--quit"], dev).map(|o| o.quit), Ok(Some(Ask::Now)));
+            assert_eq!(
+                p(&["offcut-helper://start", "--quit"], dev),
+                Err(ArgError::BadLink)
+            );
+            assert_eq!(
+                p(&["--quit-if-idle", "offcut-helper://start"], dev),
+                Err(ArgError::BadLink)
+            );
+            assert!(matches!(
+                p(&["--quit", "--quit-if-idle"], dev),
+                Err(ArgError::Unknown(_))
+            ));
+        }
+        // What a browser hands over is one argument: a link with a switch
+        // glued on is not the start link.
+        assert_eq!(
+            p(&["offcut-helper://start --quit"], false),
+            Err(ArgError::BadLink)
+        );
+        assert_eq!(
+            p(&["offcut-helper://start\" --quit"], false),
+            Err(ArgError::BadLink)
+        );
     }
 
     #[test]

@@ -150,7 +150,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H9b | **Done.** Smart sections: several ranges in one job, by the same range fetch (D-9). |
 | | H11 | **Done.** Security pass over all endpoints. |
 | 3 | H12 | **Done.** Bundle layout, the small ffmpeg (our own build, 2.2 MB, LGPL 2.1 or later), licence texts and notices (yt-dlp's exe is GPLv3 as a whole; Deno is MIT) [G-2]. |
-| 4 | H13 | Installer: per-user, link handler, uninstall with cache cleanup, upgrade while running. The new Windows user with a non-English name is tested here (moved from H1b). |
+| 4 | H13 | **Done** (the founder's run in a new Windows user is owed: `tools/new-user-check.cmd`). Installer: per-user, link handler, uninstall with cache cleanup, upgrade while running. The new Windows user with a non-English name is tested here (moved from H1b). |
 | | H14 | Signed manifest, the helper's own update, verified and pinned yt-dlp and Deno, withdrawing a bad release, the Store switch. |
 | | H15 | Logs with no links or titles, "Copy details". |
 | 5 | H16 | R2 layout, the local release script and checklist (build, sign, upload, antivirus submission). |

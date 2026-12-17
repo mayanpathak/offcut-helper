@@ -8,6 +8,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod args;
+mod control;
 mod instance;
 mod registry;
 mod tray;
@@ -16,14 +17,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use helper_core::engine::Engine;
 use helper_core::{Activity, PORTS};
 use helper_server::{Config, bind, serve};
 
 use crate::args::{LinkSwitch, Options};
+use crate::control::{Answer, Ask, Listener};
 use crate::instance::Claim;
 
 /// Exit codes: 0 done (or another copy already runs), 1 could not start,
-/// 2 arguments refused.
+/// 2 arguments refused; for `--quit-if-idle` and `--quit`, see `control.rs`.
 const REFUSED: u8 = 2;
 
 fn main() -> ExitCode {
@@ -40,6 +43,13 @@ fn main() -> ExitCode {
         return link_switch(switch, &opts);
     }
     let name = opts.instance.as_deref().unwrap_or(instance::DEFAULT_NAME);
+    if let Some(ask) = opts.quit {
+        return match control::ask(name, ask, control::ANSWER_LIMIT) {
+            Answer::NotRunning | Answer::Quit => ExitCode::SUCCESS,
+            Answer::Busy => ExitCode::from(control::EXIT_BUSY),
+            Answer::Silent => ExitCode::from(control::EXIT_NO_ANSWER),
+        };
+    }
     let _instance = match instance::claim(name) {
         Ok(Claim::First(i)) => i,
         // The page finds the copy that is already running.
@@ -49,6 +59,16 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Straight after the lock, so a setup program that finds the lock also
+    // finds someone to ask.
+    let asks = Listener::open(name);
+    if asks.is_err() {
+        eprintln!("Offcut Helper: it cannot be asked to quit by the setup program");
+    }
+    // yt-dlp and ffmpeg end with the helper, however it ends.
+    if !control::tie_children_to_this_process() {
+        eprintln!("Offcut Helper: its tools are not tied to it");
+    }
     let ports: Vec<u16> = opts.port.map_or(PORTS.to_vec(), |p| vec![p]);
     let (listener, port) = match bind(&ports) {
         Ok(bound) => bound,
@@ -68,6 +88,7 @@ fn main() -> ExitCode {
         }
     };
     let activity = Arc::clone(&cfg.activity);
+    let engine = Arc::clone(&cfg.engine);
     let server = std::thread::Builder::new()
         .name("server".into())
         .spawn(move || serve(listener, port, cfg));
@@ -88,6 +109,9 @@ fn main() -> ExitCode {
             "not available"
         };
         eprintln!("Offcut Helper: tray icon {shown}");
+    }
+    if let Ok(asks) = asks {
+        watch_control(asks, Arc::clone(&activity), engine, quit_tray);
     }
     watch_idle(activity, opts.idle, quit_tray);
     match quit_tray {
@@ -141,13 +165,50 @@ fn watch_idle(activity: Arc<Activity>, limit: Duration, tray: Option<tray::QuitH
                     break;
                 }
             }
-            match tray {
-                Some(t) => t.quit(),
-                None => std::process::exit(0),
-            }
+            quit(tray);
         });
     if spawned.is_err() {
         eprintln!("Offcut Helper: no idle watch; it will run until closed");
+    }
+}
+
+/// Ends the helper: through the tray's loop when there is one.
+fn quit(tray: Option<tray::QuitHandle>) {
+    match tray {
+        Some(t) => t.quit(),
+        None => std::process::exit(0),
+    }
+}
+
+/// Answers the setup program and the uninstaller (`control.rs`): a polite
+/// ask is refused while busy; a firm one cancels the job first (its tools
+/// end with the helper).
+fn watch_control(
+    listener: Listener,
+    activity: Arc<Activity>,
+    engine: Arc<Engine>,
+    tray: Option<tray::QuitHandle>,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("control".into())
+        .spawn(move || {
+            loop {
+                match listener.wait() {
+                    Some(Ask::IfIdle) if activity.is_busy() => listener.say_busy(),
+                    Some(Ask::IfIdle) => break,
+                    Some(Ask::Now) => {
+                        for job in engine.jobs.all() {
+                            job.cancel();
+                        }
+                        break;
+                    }
+                    None => return,
+                }
+            }
+            quit(tray);
+        });
+    if spawned.is_err() {
+        eprintln!("Offcut Helper: it cannot be asked to quit by the setup program");
     }
 }
 

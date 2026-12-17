@@ -48,21 +48,53 @@ fn wait(child: &mut Child, limit: Duration) -> Option<i32> {
     None
 }
 
-fn hello_status(port: u16) -> u16 {
+/// One call as an allowed page would make it: the status and the whole answer.
+fn call(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap_or_else(|e| panic!("{e}"));
     let req = format!(
-        "GET /v1/hello HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://localhost:5173\r\n\
-         X-Offcut-Helper: 1\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://localhost:5173\r\n\
+         X-Offcut-Helper: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
     );
     s.write_all(req.as_bytes())
         .unwrap_or_else(|e| panic!("{e}"));
     let mut answer = String::new();
     let _ = s.read_to_string(&mut answer);
-    answer
+    let status = answer
         .split(' ')
         .nth(1)
         .and_then(|c| c.parse().ok())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    (status, answer)
+}
+
+fn hello_status(port: u16) -> u16 {
+    call(port, "GET", "/v1/hello", "").0
+}
+
+/// The value of `"key":"…"` in a JSON answer.
+fn field(answer: &str, key: &str) -> String {
+    let mark = format!("\"{key}\":\"");
+    let at = answer
+        .find(&mark)
+        .unwrap_or_else(|| panic!("no {key} in {answer}"));
+    answer[at + mark.len()..]
+        .chars()
+        .take_while(|c| *c != '"')
+        .collect()
+}
+
+/// Runs the helper with one of the setup program's switches against the copy
+/// holding `name`, and returns its exit code.
+fn ask(switch: &str, name: &str) -> Option<i32> {
+    let mut asker = Command::new(EXE)
+        .args([switch, "--instance", name])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn: {e}"));
+    wait(&mut asker, Duration::from_secs(30))
 }
 
 #[test]
@@ -203,4 +235,67 @@ fn the_developer_switch_registers_and_removes_the_link() {
     assert_eq!(reg_query(&key), None);
     // Removing it twice is fine.
     assert_eq!(run("--unregister-link"), Some(0));
+}
+
+#[test]
+fn asked_to_quit_when_no_copy_runs_the_answer_is_done() {
+    let name = lock("nobody");
+    assert_eq!(ask("--quit-if-idle", &name), Some(0));
+    assert_eq!(ask("--quit", &name), Some(0));
+}
+
+#[test]
+fn an_idle_copy_quits_when_the_setup_program_asks() {
+    // Once without a tray and once with it (the tray's loop must end too).
+    for (tag, tray) in [("polite", false), ("polite-tray", true)] {
+        let name = lock(tag);
+        let mut args = vec!["--instance", &name, "--port", "0", "--idle-seconds", "60"];
+        if !tray {
+            args.push("--no-tray");
+        }
+        let (mut child, port) = spawn(&args);
+        assert_eq!(hello_status(port), 200);
+        assert_eq!(ask("--quit-if-idle", &name), Some(0), "{tag}");
+        assert_eq!(wait(&mut child, Duration::from_secs(5)), Some(0), "{tag}");
+    }
+}
+
+#[test]
+fn a_busy_copy_stays_for_a_polite_ask_and_quits_for_a_firm_one() {
+    let name = lock("busy");
+    let (mut child, port) = spawn(&[
+        "--fake",
+        "--instance",
+        &name,
+        "--port",
+        "0",
+        "--no-tray",
+        "--idle-seconds",
+        "60",
+    ]);
+    // A slow download (contract §10): the job is still running when asked.
+    let (status, probe) = call(
+        port,
+        "POST",
+        "/v1/probe",
+        r#"{"url":"https://youtu.be/FAKEslow001"}"#,
+    );
+    assert_eq!(status, 200, "{probe}");
+    let body = format!(
+        r#"{{"probe_id":"{}","height":720,"accept":["avc1"],"max_duration_ms":3600000}}"#,
+        field(&probe, "probe_id")
+    );
+    let (status, job) = call(port, "POST", "/v1/jobs", &body);
+    assert_eq!(status, 201, "{job}");
+
+    // The setup program's ask: refused, and the helper goes on serving.
+    assert_eq!(ask("--quit-if-idle", &name), Some(3));
+    let path = format!("/v1/jobs/{}", field(&job, "job_id"));
+    let (status, state) = call(port, "GET", &path, "");
+    assert_eq!(status, 200);
+    assert_eq!(field(&state, "state"), "downloading", "{state}");
+
+    // The uninstaller's ask: the job is cancelled and the helper quits.
+    assert_eq!(ask("--quit", &name), Some(0));
+    assert_eq!(wait(&mut child, Duration::from_secs(5)), Some(0));
 }

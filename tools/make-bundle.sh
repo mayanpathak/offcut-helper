@@ -15,6 +15,7 @@
 #
 # The tools folder defaults to C:/Users/Mayan/offcut-helper-kit/bundle-tools
 # and holds yt-dlp.exe, deno.exe, ffmpeg.exe and ffmpeg-build.txt.
+# It prints the helper's version on its last line.
 set -euo pipefail
 
 out="${1:?the output folder}"
@@ -41,7 +42,9 @@ for tool in ytdlp:yt-dlp.exe deno:deno.exe ffmpeg:ffmpeg.exe; do
   [ "$want" = "$got" ] || { echo "make-bundle: $file is $got, the lock says $want" >&2; exit 1; }
 done
 
-cargo build --release --offline --locked -p helper-app
+# HELPER_FEATURES=fake builds a test-only helper that accepts `--fake`
+# (contract §11); tools/make-setup.sh marks such a setup file in its name.
+cargo build --release --offline --locked -p helper-app ${HELPER_FEATURES:+--features "$HELPER_FEATURES"}
 helper_version="$(cargo metadata --format-version 1 --offline --no-deps \
   | "$python" -I -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='helper-app'))" | tr -d '\r')"
 
@@ -89,4 +92,5 @@ fi
     done )
 } > "$out/bundle.txt"
 total="$(du -sm "$dest" | cut -f1)"
-echo "make-bundle: $dest ($total MB), helper $helper_version"
+echo "make-bundle: $dest ($total MB)"
+echo "$helper_version"

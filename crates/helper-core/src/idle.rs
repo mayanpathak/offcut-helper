@@ -74,6 +74,11 @@ impl Activity {
         self.with(|c| c.should_quit(Instant::now(), limit))
     }
 
+    /// A job, an open progress stream or a file waiting to be collected.
+    pub fn is_busy(&self) -> bool {
+        self.with(|c| c.is_busy())
+    }
+
     fn with<R>(&self, f: impl FnOnce(&mut IdleClock) -> R) -> R {
         // A panic while holding the lock leaves the counts whole: keep going.
         let mut clock = self.clock.lock().unwrap_or_else(PoisonError::into_inner);
