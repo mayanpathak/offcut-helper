@@ -5,7 +5,8 @@
 //! cut to cover the picture's fragments. A stream without an index is
 //! fetched whole (the video at 720p at most, chosen at the start) and cut
 //! locally by a scan of its fragments. The join trims the sound to the
-//! picture's first frame (`join.rs`).
+//! picture's first frame (`join.rs`). Several ranges (H9b) take the same
+//! way, one file per range.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -119,6 +120,42 @@ struct Fetching<'a, 'b> {
 }
 
 impl Fetching<'_, '_> {
+    /// A stream's index, read again on each try.
+    fn index(&mut self, video: bool) -> Result<Option<Index>, Refused> {
+        let net = &self.engine.net;
+        self.tries.run(self.links, |l| {
+            read_index(net, source(l, video)).map_err(Trouble::from)
+        })
+    }
+
+    /// A stream's cut into `path`, after its opening bytes `init`; the
+    /// bytes fetched. `(before, after)` as for `worker::stream`.
+    fn window(
+        &mut self,
+        video: bool,
+        (init, cut): (&[u8], Cut),
+        path: &Path,
+        (before, after): (u64, u64),
+    ) -> Result<u64, Refused> {
+        let (engine, job, meter) = (self.engine, self.job, &mut *self.meter);
+        begin_file(path, init).map_err(|e| disk(&e))?;
+        let w = Window {
+            base: init.len() as u64,
+            from: cut.from,
+            to: Some(cut.to),
+        };
+        self.tries.run(self.links, |l| {
+            stream(
+                engine,
+                job,
+                meter,
+                (source(l, video), w),
+                path,
+                (before, after),
+            )
+        })
+    }
+
     /// One stream of the part into `cut_path`: its cut, and the bytes
     /// fetched. `(before, after)` as for `worker::stream`.
     fn one(
@@ -128,31 +165,12 @@ impl Fetching<'_, '_> {
         cut_path: &Path,
         (before, after): (u64, u64),
     ) -> Result<(Cut, u64), Refused> {
-        let (engine, job) = (self.engine, self.job);
-        let index = self.tries.run(self.links, |l| {
-            read_index(&engine.net, source(l, video)).map_err(Trouble::from)
-        })?;
-        let meter = &mut *self.meter;
-        if let Some(ix) = index {
+        if let Some(ix) = self.index(video)? {
             let cut = cut_of(&ix.frags, from_ms, to_ms).ok_or(ErrorCode::Unavailable)?;
-            begin_file(cut_path, &ix.init).map_err(|e| disk(&e))?;
-            let w = Window {
-                base: ix.init.len() as u64,
-                from: cut.from,
-                to: Some(cut.to),
-            };
-            let got = self.tries.run(self.links, |l| {
-                stream(
-                    engine,
-                    job,
-                    meter,
-                    (source(l, video), w),
-                    cut_path,
-                    (before, after),
-                )
-            })?;
+            let got = self.window(video, (&ix.init, cut), cut_path, (before, after))?;
             return Ok((cut, got));
         }
+        let (engine, job, meter) = (self.engine, self.job, &mut *self.meter);
         let whole_path = cut_path.with_extension("whole");
         let got = self.tries.run(self.links, |l| {
             let src = source(l, video);
@@ -212,6 +230,74 @@ pub(crate) fn part(
     let _ = std::fs::remove_file(&video_path);
     let _ = std::fs::remove_file(&audio_path);
     Ok(vec![delivered(0, &out, ms, v.start_ms)?])
+}
+
+/// Several ranges (D-9, H9b): both indexes read once, every range's
+/// fragments fetched (phase `ranges`), then each range joined into its own
+/// file, in order. A stream without an index: `not_supported` (contract §3).
+pub(crate) fn ranges(
+    engine: &Engine,
+    job: &Job,
+    tries: &mut Tries<'_>,
+    links: &mut Links,
+    list: &[Range],
+) -> Result<Vec<Delivered>, Refused> {
+    job.update(|p| p.phase = Some(Phase::Ranges));
+    let mut meter = Meter::new(SPEED_WINDOW);
+    let mut f = Fetching {
+        engine,
+        job,
+        tries,
+        links,
+        meter: &mut meter,
+    };
+    let vi = f.index(true)?.ok_or(ErrorCode::NotSupported)?;
+    let ai = f.index(false)?.ok_or(ErrorCode::NotSupported)?;
+    let mut cuts = Vec::with_capacity(list.len());
+    for r in list {
+        let v = cut_of(&vi.frags, r.start_ms, r.end_ms).ok_or(ErrorCode::Unavailable)?;
+        let a = cut_of(&ai.frags, v.start_ms, v.end_ms).ok_or(ErrorCode::Unavailable)?;
+        cuts.push((v, a));
+    }
+    let size = |c: &Cut| c.to - c.from;
+    let total: u64 = cuts.iter().map(|(v, a)| size(v) + size(a)).sum();
+    let mut before = 0;
+    for (i, (v, a)) in cuts.iter().enumerate() {
+        let vp = job.dir.join(format!("video{i}.cut"));
+        before += f.window(
+            true,
+            (&vi.init, *v),
+            &vp,
+            (before, total - before - size(v)),
+        )?;
+        let ap = job.dir.join(format!("audio{i}.cut"));
+        before += f.window(
+            false,
+            (&ai.init, *a),
+            &ap,
+            (before, total - before - size(a)),
+        )?;
+    }
+    let mut files = Vec::with_capacity(cuts.len());
+    for (i, (v, a)) in cuts.iter().enumerate() {
+        let (vp, ap) = (
+            job.dir.join(format!("video{i}.cut")),
+            job.dir.join(format!("audio{i}.cut")),
+        );
+        let out = job.dir.join(format!("{i}.mp4"));
+        let streams = Streams {
+            video: &vp,
+            audio: &ap,
+            height: job.video.height,
+            fps: job.video.fps,
+            trim_ms: Some(v.start_ms.saturating_sub(a.start_ms)),
+        };
+        let ms = join_step(engine, job, f.tries, f.links, &streams, &out)?;
+        let _ = std::fs::remove_file(&vp);
+        let _ = std::fs::remove_file(&ap);
+        files.push(delivered(i, &out, ms, v.start_ms)?);
+    }
+    Ok(files)
 }
 
 #[cfg(test)]

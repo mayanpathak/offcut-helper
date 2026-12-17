@@ -147,7 +147,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H7b | **Done.** Cancel, resume, sleep, disk checks, hard caps. |
 | | H8 | **Done.** Merge, serving with ranges, `received`, start cleanup. |
 | | H9a | **Done.** A part of a long video by the helper's own range fetch (H1's method), at the chosen height; whole at 720p then cut only for a file without an index (D-7). |
-| | H9b | Smart sections: several ranges in one job, by the same range fetch (D-9). |
+| | H9b | **Done.** Smart sections: several ranges in one job, by the same range fetch (D-9). |
 | | H11 | Security pass over all endpoints. |
 | 3 | H12 | Bundle layout, the small ffmpeg, licence texts and notices (yt-dlp's exe is GPLv3 as a whole; the ffmpeg build is LGPL v3; Deno is MIT) [G-2]. |
 | 4 | H13 | Installer: per-user, link handler, uninstall with cache cleanup, upgrade while running. The new Windows user with a non-English name is tested here (moved from H1b). |

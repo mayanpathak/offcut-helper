@@ -232,14 +232,14 @@ fn requests_the_helper_cannot_take_are_refused() {
             "too_long_pick_part",
         ),
         (
-            "ranges (H9b)",
+            "a range past the end",
             job_body(
                 &pid,
                 1080,
-                json!({ "ranges": [{ "start_ms": 0, "end_ms": 60_000 }] }),
+                json!({ "ranges": [{ "start_ms": 0, "end_ms": 60_000 }, { "start_ms": 1_199_000, "end_ms": 1_200_001 }] }),
             ),
-            501,
-            "not_supported",
+            400,
+            "bad_request",
         ),
     ] {
         let a = post(f.port, "/v1/jobs", &body);

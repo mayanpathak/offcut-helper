@@ -84,8 +84,12 @@ impl Engine {
             What::Whole => whole_bytes,
             What::Part(_) if !probe.ranges => whole_bytes,
             What::Part(r) => share(whole_bytes, r.end_ms - r.start_ms, d.duration_ms),
-            // Several ranges come with H9b; `hello` does not name them yet.
-            What::Ranges(_) => return Err(ErrorCode::NotSupported.into()),
+            // Several ranges need the index (contract §3, `not_supported`).
+            What::Ranges(_) if !probe.ranges => return Err(ErrorCode::NotSupported.into()),
+            What::Ranges(list) => list
+                .iter()
+                .map(|r| share(whole_bytes, r.end_ms - r.start_ms, d.duration_ms))
+                .sum(),
         };
         check_room(expected, self.free_bytes_at(&self.data_dir))?;
         let id = sys::new_id().map_err(|_| ErrorCode::Internal)?;
@@ -227,8 +231,7 @@ fn run(engine: &Engine, job: &Job, video_id: &str) {
     let done = match &job.what {
         What::Whole => whole(engine, job, &mut tries, &mut links),
         What::Part(r) => crate::part::part(engine, job, &mut tries, &mut links, *r),
-        // Refused at the start until H9b.
-        What::Ranges(_) => Err(ErrorCode::NotSupported.into()),
+        What::Ranges(list) => crate::part::ranges(engine, job, &mut tries, &mut links, list),
     };
     match done {
         Ok(files) => job.update(|p| {
