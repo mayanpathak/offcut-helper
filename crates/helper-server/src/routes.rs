@@ -1,5 +1,5 @@
-//! The contract's calls (§4–§7). Each prompt of Phase 2 adds its calls;
-//! the ones not built yet answer `not_supported`, any other path `not_found`.
+//! The contract's calls (§4–§7). A call not in this build (`update`, H14)
+//! answers `not_supported`; any other path `not_found`.
 
 use helper_core::ErrorCode;
 use helper_core::hello::Hello;
@@ -7,7 +7,7 @@ use helper_core::sys;
 use serde_json::Value;
 
 use crate::http::{Request, Response};
-use crate::{Config, jobs};
+use crate::{Config, files, jobs};
 
 /// What the helper can do in this build (contract §4, `features`).
 pub const FEATURES: &[&str] = &["captions", "stills"];
@@ -27,10 +27,10 @@ pub fn route(req: &Request, cfg: &Config) -> Response {
         ("GET", ["v1", "jobs", id]) => jobs::state(id, cfg),
         ("GET", ["v1", "jobs", id, "events"]) => jobs::events(id, cfg),
         ("DELETE", ["v1", "jobs", id]) => jobs::cancel(id, cfg),
+        ("GET", ["v1", "jobs", id, "files", n]) => files::file(req, id, n, cfg),
+        ("POST", ["v1", "jobs", id, "received"]) => files::received(id, cfg),
         // Reserved for a later design (contract §7).
         ("POST", ["v1", "jobs", _, "release"]) => error(ErrorCode::NotSupported),
-        // Files and `received` come with H8.
-        (_, ["v1", "jobs", ..]) => error(ErrorCode::NotSupported),
         _ => error(ErrorCode::NotFound),
     }
 }

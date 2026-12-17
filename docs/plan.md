@@ -145,7 +145,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | | H6c | **Done.** Stills from the probe: the sheets and their grid. |
 | | H7a | **Done.** Job: format, audio language, fallback, progress; runs beside captions and stills. |
 | | H7b | **Done.** Cancel, resume, sleep, disk checks, hard caps. |
-| | H8 | Merge, serving with ranges, `received`, start cleanup. |
+| | H8 | **Done.** Merge, serving with ranges, `received`, start cleanup. |
 | | H9a | A part of a long video by the helper's own range fetch (H1's method), at the chosen height; whole at 720p then cut only for a file without an index (D-7). |
 | | H9b | Smart sections: several ranges in one job, by the same range fetch (D-9). |
 | | H11 | Security pass over all endpoints. |

@@ -4,6 +4,7 @@
 //! client (WinHTTP), and the few Windows calls the helper needs.
 
 pub mod captions;
+pub mod collect;
 pub mod contract;
 pub mod details;
 pub mod engine;

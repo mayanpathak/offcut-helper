@@ -193,8 +193,13 @@ fn unknown_paths_and_unbuilt_calls_answer_the_contracts_errors() {
     assert_eq!(a.status, 404);
     assert_eq!(a.json()["error"]["code"], "not_found");
     assert_eq!(a.header("Access-Control-Allow-Origin").as_deref(), Some(O));
-    // Collecting a file comes with H8: until then, `not_supported`.
-    let b = good(port, &format!("/v1/jobs/{}/files/0", "a".repeat(32)));
+    // The helper's own update comes with H14: until then, `not_supported`.
+    let b = send(
+        port,
+        &format!(
+            "POST /v1/update HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {O}\r\nX-Offcut-Helper: 1\r\n\r\n"
+        ),
+    );
     assert_eq!(b.status, 501);
     assert_eq!(b.json()["error"]["code"], "not_supported");
     assert_eq!(b.json()["error"]["action"], "none");

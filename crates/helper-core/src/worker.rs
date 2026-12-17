@@ -82,7 +82,6 @@ impl Engine {
         check_room(expected, self.free_bytes_at(&self.data_dir))?;
         let id = sys::new_id().map_err(|_| ErrorCode::Internal)?;
         let dir = self.data_dir.join("jobs").join(&id);
-        std::fs::create_dir_all(&dir).map_err(|e| disk_code(&e))?;
         let job = Arc::new(Job::new(
             id,
             probe.id.clone(),
@@ -93,8 +92,15 @@ impl Engine {
             dir,
             self.activity.busy(),
         ));
-        if let Err(code) = self.jobs.admit(Arc::clone(&job)) {
-            let _ = std::fs::remove_dir_all(&job.dir);
+        self.jobs.admit(Arc::clone(&job))?;
+        // The folder is made once the job is held, so the janitor's sweep
+        // of stray folders never takes it.
+        if let Err(e) = std::fs::create_dir_all(&job.dir) {
+            let code = disk_code(&e);
+            job.update(|p| {
+                p.state = State::Failed;
+                p.error = Some(code.into());
+            });
             return Err(code.into());
         }
         let (engine, worker, video_id) = (Arc::clone(self), Arc::clone(&job), d.id.clone());
@@ -175,6 +181,7 @@ fn run(engine: &Engine, job: &Job, video_id: &str) {
     match whole(engine, job, video_id, &mut links) {
         Ok(files) => job.update(|p| {
             p.state = State::Ready;
+            p.ready_at = Some(Instant::now());
             p.phase = None;
             p.bytes_done = p.bytes_total;
             p.speed_bps = 0;

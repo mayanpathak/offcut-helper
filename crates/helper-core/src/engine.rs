@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::captions;
+use crate::collect::{KEEP_READY, SWEEP_EVERY};
 use crate::details::{self, Details};
 use crate::events::KEEPALIVE;
 use crate::fetch::PIECE_BYTES;
@@ -34,6 +35,10 @@ pub struct Timing {
     pub piece_bytes: u64,
     /// Before a job's n-th try again, n times this (contract §7, resume).
     pub resume_pause: Duration,
+    /// How long a ready job waits to be collected (30 minutes).
+    pub keep_ready: Duration,
+    /// How often the janitor looks for jobs and folders to delete.
+    pub sweep_every: Duration,
 }
 
 impl Default for Timing {
@@ -43,6 +48,8 @@ impl Default for Timing {
             keepalive: KEEPALIVE,
             piece_bytes: PIECE_BYTES,
             resume_pause: Duration::from_secs(5),
+            keep_ready: KEEP_READY,
+            sweep_every: SWEEP_EVERY,
         }
     }
 }

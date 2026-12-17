@@ -218,6 +218,15 @@ mod tests {
             "{kinds:?}"
         );
         assert!(at(b"moof").is_none());
+        // Offcut's own checker (contract §8's test of "right"), when given.
+        if let Some(checker) = std::env::var_os("OFFCUT_ROUTE_PROBE") {
+            let ran = std::process::Command::new(checker).arg(&out).output();
+            let text = ran.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            assert!(
+                text.as_deref().is_ok_and(|t| t.contains("ACCEPTED")),
+                "{text:?}"
+            );
+        }
         // A cancelled job stops ffmpeg and keeps no half-made file.
         let stopped =
             Joiner::Ffmpeg(PathBuf::from("ffmpeg")).join(&v, &a, &out, 1080, 30.0, &|| true);

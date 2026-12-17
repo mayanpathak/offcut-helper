@@ -233,6 +233,8 @@ pub struct Progress {
     pub eta_ms: Option<u64>,
     pub files: Vec<Delivered>,
     pub error: Option<Refused>,
+    /// When the job became `ready`: the 30-minute rule counts from here.
+    pub ready_at: Option<Instant>,
     pub version: u64,
 }
 
@@ -283,6 +285,7 @@ impl Job {
                 eta_ms: None,
                 files: Vec::new(),
                 error: None,
+                ready_at: None,
                 version: 0,
             }),
             changed: Condvar::new(),

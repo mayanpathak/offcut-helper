@@ -5,6 +5,7 @@
 //! connection carries one request.
 
 pub mod fake;
+pub mod files;
 pub mod guard;
 pub mod http;
 pub mod jobs;
@@ -71,13 +72,16 @@ impl Config {
         Self::with_engine(engine, activity)
     }
 
-    /// A helper around a given engine (`--fake`, tests).
+    /// A helper around a given engine (`--fake`, tests). Its janitor
+    /// starts here (the 30-minute rule, stray folders).
     pub fn with_engine(engine: Engine, activity: Arc<Activity>) -> Self {
+        let engine = Arc::new(engine);
+        engine.start_janitor();
         Self {
             origins: Origins::for_this_build(),
             fake: false,
             activity,
-            engine: Arc::new(engine),
+            engine,
         }
     }
 }

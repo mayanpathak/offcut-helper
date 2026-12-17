@@ -124,6 +124,8 @@ fn config(opts: &Options) -> std::io::Result<Config> {
         cfg.origins.exact.push(o.clone());
     }
     cfg.engine.set_free_bytes(opts.free_bytes);
+    // Every job folder left by an earlier run goes (contract §7).
+    cfg.engine.clear_jobs();
     Ok(cfg)
 }
 
