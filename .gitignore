@@ -12,3 +12,4 @@ target/
 *.zip
 .env*
 *.key
+__pycache__/

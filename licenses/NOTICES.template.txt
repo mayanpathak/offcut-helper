@@ -1,0 +1,83 @@
+Offcut Helper {{HELPER_VERSION}}: the other programs and libraries it comes with
+
+Offcut Helper is installed together with three separate programs, in the
+folder "tools". Offcut Helper starts each of them as its own program; none
+of them is built into Offcut Helper, and each keeps its own licence. Their
+licence texts are in the folders beside this file.
+
+
+1. yt-dlp {{YTDLP_VERSION}}  (tools\yt-dlp.exe)
+
+   What it does here: it reads a video's details from YouTube.
+
+   This is the official program file as its authors publish it, unchanged:
+     {{YTDLP_SOURCE}}
+     SHA-256: {{YTDLP_SHA256}}
+
+   Licence: yt-dlp's own code is released under the Unlicense
+   (yt-dlp\LICENSE.txt). The published program file also contains other
+   projects' code, some of it under the GNU General Public License, so, as
+   yt-dlp's authors state, the program file as a whole is under the GNU
+   General Public License version 3 or later (yt-dlp\GPL-3.0.txt). The
+   licences of everything inside it, as yt-dlp publishes them:
+   yt-dlp\THIRD_PARTY_LICENSES.txt.
+
+   Source code of exactly this version:
+     https://github.com/yt-dlp/yt-dlp/releases/tag/{{YTDLP_VERSION}}
+     (the file "yt-dlp.tar.gz" there; the build is described in the
+     README inside it). For the parts from other projects, yt-dlp's notice
+     file names each project's address and how to ask yt-dlp's maintainers
+     for the source.
+
+   Offcut Helper keeps yt-dlp up to date from yt-dlp's official releases,
+   so the file on this PC may be newer than the version named here. Its
+   version is shown by "Copy details" in Offcut Helper's menu; its source is
+   at the same address, with that version's number at the end.
+
+
+2. ffmpeg {{FFMPEG_VERSION}}  (tools\ffmpeg.exe)
+
+   What it does here: it joins the video and the sound into one MP4 file,
+   copying both without changing them.
+
+   Licence: the GNU Lesser General Public License, version 2.1 or later
+   (ffmpeg\COPYING.LGPLv2.1.txt). FFmpeg is a trademark of Fabrice Bellard.
+   This file was built for Offcut Helper from FFmpeg's official source,
+   unchanged, with only the parts needed to join MP4 files switched on; no
+   part under the GPL and no "nonfree" part is in it.
+
+   Source code of exactly this version:
+     {{FFMPEG_SOURCE}}
+     SHA-256 of the source: {{FFMPEG_SOURCE_SHA256}}
+   The exact build settings: ffmpeg\ffmpeg-build.txt.
+   The script that built it: ffmpeg\build-ffmpeg.sh.
+   You may study, change and rebuild this program; nothing in Offcut's terms
+   forbids it.
+
+   It was built with the MinGW-w64 compiler, whose runtime parts inside the
+   file carry their own notice: ffmpeg\mingw-w64-runtime.txt.
+
+
+3. Deno {{DENO_VERSION}}  (tools\deno.exe)
+
+   What it does here: yt-dlp uses it to run the small scripts YouTube's
+   pages need.
+
+   This is the official program file as its authors publish it, unchanged:
+     {{DENO_SOURCE}}
+     SHA-256 of that download: {{DENO_ZIP_SHA256}}
+
+   Licence: the MIT licence (deno\LICENSE.md).
+   Source code: https://github.com/denoland/deno/tree/v{{DENO_VERSION}}
+   Inside it: the V8 JavaScript engine (deno\v8-LICENSE.txt) and the Rust
+   libraries listed, each with its licence, in deno\crates.txt.
+
+
+4. Inside offcut-helper.exe itself
+
+   The Rust standard library and the Rust libraries listed, with their
+   licence texts, in helper\crates.txt.
+
+
+Offcut Helper itself is not open source. Questions about these notices:
+the contact address on Offcut's website.

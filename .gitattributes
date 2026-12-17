@@ -1,0 +1,4 @@
+# Shell scripts and the files they read must keep Unix line endings on Windows.
+*.sh text eol=lf
+bundle/tools.lock text eol=lf
+licenses/** text eol=lf

@@ -222,6 +222,13 @@ pub(crate) mod tests {
             .map_or_else(|| PathBuf::from("ffmpeg"), PathBuf::from)
     }
 
+    /// ffprobe for the tests' measurements: `OFFCUT_HELPER_FFPROBE`, else the
+    /// one beside ffmpeg (the helper's own small ffmpeg comes without one).
+    pub fn ffprobe_exe() -> PathBuf {
+        std::env::var_os("OFFCUT_HELPER_FFPROBE")
+            .map_or_else(|| ffmpeg_exe().with_file_name("ffprobe"), PathBuf::from)
+    }
+
     /// Offcut's own checker on `file`, when `OFFCUT_ROUTE_PROBE` names it
     /// (contract §8's test of "right").
     pub fn route_probe_accepts(file: &Path) {

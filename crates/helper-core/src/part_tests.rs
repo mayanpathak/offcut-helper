@@ -7,7 +7,7 @@ use fake_ytdlp::youtube::FakeYouTube;
 
 use super::*;
 use crate::join::Joiner;
-use crate::join::tests::{ffmpeg_exe, route_probe_accepts};
+use crate::join::tests::{ffmpeg_exe, ffprobe_exe, route_probe_accepts};
 use crate::net::Mode;
 
 fn folder(tag: &str) -> PathBuf {
@@ -85,9 +85,9 @@ fn a_local_cut_keeps_the_opening_bytes_and_the_window() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// The streams' start times in a joined file, by ffprobe beside ffmpeg.
+/// The streams' start times in a joined file, by ffprobe.
 fn start_times(file: &std::path::Path) -> Vec<(String, f64)> {
-    let probe = ffmpeg_exe().with_file_name("ffprobe");
+    let probe = ffprobe_exe();
     let ran = std::process::Command::new(probe)
         .args([
             "-v",
