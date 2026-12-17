@@ -1,6 +1,6 @@
 # Updates: how they work, and the update list
 
-Written with H14 (2026-12-17). The release script and the upload steps come with H16; this page is what they build on.
+Written with H14 (2026-12-17). **How a release is made, uploaded and taken back: `docs/releasing.md`** (H16); this page is what it builds on.
 
 ## In plain words
 
@@ -61,23 +61,22 @@ The updater can reach only: Offcut's file host (`pub-f3fc62bf02b24aa59053b79f34d
 - `deno`, `ffmpeg`: the version is a floor. An installed tool that is missing or older is replaced by the file named; a newer one is kept. Each file is the tool's `.exe` alone.
 - Fields a helper does not know are ignored, so the list can grow.
 
-## What the founder does to publish one (the script comes with H16)
+## What the founder does to publish one
 
-1. Put the new files on the file host under `helper/v1/`.
-2. Write `manifest.json` with a higher `serial`.
-3. Sign it on the founder's own PC:
-   `offcut-release sign manifest.json C:/Users/Mayan/offcut-helper-keys/manifest-private.txt`
-   The tool refuses a list a helper could not read, says what it signed, and writes `manifest.json.sig`.
-4. Check it: `offcut-release verify manifest.json` must say `signature good`.
-5. Upload `manifest.json.sig` first, then `manifest.json`.
+One script does it, step by step, with a stop before each thing that cannot be taken back: **`docs/releasing.md`**. In short:
 
-**Withdrawing a bad helper release:** publish a new list with a higher `serial`, a higher helper version that is good, and the bad version in `blocked` (or `min_version` raised above it).
+1. `tools/release.sh build <commit> <folder>`: the files under their release names and the list, with every size and SHA-256 read from the files and the next serial.
+2. `tools/release.sh scan <folder>`, and the install check on the setup file.
+3. `tools/release.sh sign <folder>`: the founder's signature. The tool refuses a list a helper could not read, a list whose files are not at the real address, and a serial that was signed before (it keeps a record of every serial).
+4. `tools/release.sh plan <folder>`: what would be sent, and where. Then `upload`: the files, then `manifest.json.sig`, then `manifest.json` last; everything is downloaded back and compared.
 
-**A yt-dlp release that breaks downloads:** add it to `ytdlp.blocked`, or set `ytdlp.pin` to the last good one.
+**Withdrawing a bad helper release, and holding back a yt-dlp:** a new list for the files already public (`tools/release.sh relist`), with the bad version in `blocked` or yt-dlp's in `ytdlp.blocked` or `ytdlp.pin`: the table in `docs/releasing.md`.
+
+**The list may also name the setup file** (`"setup": { "version", "file" }`). Helpers ignore it; it puts the setup's checksum under the founder's signature.
 
 ## The signing key
 
-- Private key: `C:/Users/Mayan/offcut-helper-keys/manifest-private.txt`. It is never printed, never uploaded, never in the repository, never in CI. **Keep two copies in two safe places.** Whoever holds it can update every installed helper; if it is lost, installed helpers can never be updated again (users would have to install a new setup by hand).
+- Private key: `C:/Users/Mayan/offcut-helper-keys/manifest-private.txt`. It is never printed, never uploaded, never in the repository, never in CI. **Keep two copies in two safe places.** Whoever holds it can update every installed helper; if it is lost, installed helpers can never be updated again (users would have to install a new setup by hand). What to do if it is lost or someone else may have it: `docs/releasing.md`.
 - Public key: `keys/manifest-public.txt`, built into the helper.
 - yt-dlp's public key: `keys/yt-dlp-public.asc`, as yt-dlp publishes it.
 

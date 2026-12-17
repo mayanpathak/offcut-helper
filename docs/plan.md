@@ -153,7 +153,7 @@ If the trial proves a fast way, the helper can also download only chosen time ra
 | 4 | H13 | **Done** (the founder's run in a new Windows user is owed: `tools/new-user-check.cmd`). Installer: per-user, link handler, uninstall with cache cleanup, upgrade while running. The new Windows user with a non-English name is tested here (moved from H1b). |
 | | H14 | **Done** (the founder's backup of the signing key is owed; `docs/updates.md`). Signed manifest, the helper's own update, verified and pinned yt-dlp and Deno, withdrawing a bad release, the Store switch. |
 | | H15 | **Done.** Logs with no links or titles, "Copy details". |
-| 5 | H16 | R2 layout, the local release script and checklist (build, sign, upload, antivirus submission). |
+| 5 | H16 | **Done.** R2 layout, the local release script and checklist (build, sign, upload, the antivirus scan), the rehearsal, the weekly real check: `docs/releasing.md`. |
 | | H17 | Fresh-machine tests (the VM: Windows 11 with Smart App Control, Windows 10), the 3-hour run, release v0.1. |
 
 ### Offcut fitting (7; now part of Offcut's "Link to Shorts" version, D-24)
