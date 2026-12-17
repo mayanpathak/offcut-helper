@@ -100,39 +100,28 @@ pub fn unregister(key: &str) -> std::io::Result<()> {
 pub const INSTALLED_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{1DAFEA6C-F422-4C80-890A-2B7C9175397E}_is1";
 
 /// Sets the version shown under "Installed apps" to this helper's, after it
-/// updated itself. Only where the setup program made the entry: a key that
+/// updated itself. Only the version: the name there is setup's ("Offcut
+/// Helper"). And only where the setup program made the entry: a key that
 /// is not there is never created (that would list a program nobody installed).
 pub fn note_version(path: &str, version: &str) -> std::io::Result<bool> {
     let path_w = wide(path);
-    let open = || -> std::io::Result<Option<HKEY>> {
-        let mut key: HKEY = std::ptr::null_mut();
-        // SAFETY: `path_w` is NUL-terminated and outlives the call; `key` is
-        // a live out pointer.
-        let code = unsafe {
-            RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                path_w.as_ptr(),
-                0,
-                KEY_SET_VALUE,
-                &mut key,
-            )
-        };
-        if code == ERROR_FILE_NOT_FOUND {
-            return Ok(None);
-        }
-        check(code).map(|()| Some(key))
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: `path_w` is NUL-terminated and outlives the call; `key` is a
+    // live out pointer.
+    let code = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            path_w.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut key,
+        )
     };
-    // One open per value: `set_in` closes the key it is given.
-    for (name, value) in [
-        ("DisplayVersion", version.to_string()),
-        ("DisplayName", format!("Offcut Helper {version}")),
-    ] {
-        let Some(key) = open()? else {
-            return Ok(false);
-        };
-        set_in(key, Some(name), &value)?;
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(false);
     }
-    Ok(true)
+    check(code)?;
+    set_in(key, Some("DisplayVersion"), version).map(|()| true)
 }
 
 const WINDOWS_KEY: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
@@ -218,13 +207,19 @@ mod tests {
         assert!(!query(&path).0);
         // An entry as the setup program leaves it.
         set(&path, Some("DisplayVersion"), "0.1.0").unwrap_or_else(|e| panic!("{e}"));
+        set(&path, Some("DisplayName"), "Offcut Helper").unwrap_or_else(|e| panic!("{e}"));
         assert!(matches!(note_version(&path, "0.2.0"), Ok(true)));
         let (found, text) = query(&path);
         let _ = Command::new("reg")
             .args(["delete", &format!("HKCU\\{path}"), "/f"])
             .output();
-        assert!(found && text.contains("0.2.0") && text.contains("Offcut Helper 0.2.0"));
-        assert!(!text.contains("0.1.0"));
+        assert!(found && text.contains("0.2.0") && !text.contains("0.1.0"));
+        // The name stays as setup wrote it.
+        let name = text.lines().find(|l| l.contains("DisplayName"));
+        assert!(
+            name.is_some_and(|l| l.trim_end().ends_with("Offcut Helper")),
+            "{text}"
+        );
     }
 
     #[test]
