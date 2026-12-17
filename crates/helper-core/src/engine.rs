@@ -16,6 +16,7 @@ use crate::fetch::PIECE_BYTES;
 use crate::hello;
 use crate::job::JobStore;
 use crate::join::Joiner;
+use crate::log::{self, Field};
 use crate::net::{Client, NetError};
 use crate::probe::{Image, Probe, ProbeStore, SHEETS_KEPT};
 use crate::sys;
@@ -205,6 +206,20 @@ impl Engine {
     /// `POST /v1/probe` (contract §5): the link rule, one yt-dlp run (or the
     /// probe already kept for this video), the field refusals, the index check.
     pub fn probe(&self, text: &str) -> Result<Arc<Probe>, ErrorCode> {
+        let started = std::time::Instant::now();
+        let result = self.probe_unlogged(text);
+        // The log says that a probe ran and how it ended; never for what.
+        match &result {
+            Ok(_) => log::event(
+                "probe",
+                &[("ms", Field::Num(started.elapsed().as_millis() as u64))],
+            ),
+            Err(code) => log::error("probe", *code),
+        }
+        result
+    }
+
+    fn probe_unlogged(&self, text: &str) -> Result<Arc<Probe>, ErrorCode> {
         let video_id = link::video_id(text)?;
         if let Some(p) = self.probes.live_for_video(&video_id) {
             return Ok(p);

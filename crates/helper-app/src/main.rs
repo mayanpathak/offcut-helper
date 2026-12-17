@@ -9,7 +9,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod args;
+mod clipboard;
 mod control;
+mod details;
 mod instance;
 mod registry;
 mod tray;
@@ -21,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use helper_core::engine::Engine;
 use helper_core::hello::{Update, UpdateState};
+use helper_core::log::{self, Field};
 use helper_core::net::Client;
 use helper_core::update::Updater;
 use helper_core::{Activity, PORTS};
@@ -74,6 +77,12 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // The log (no links, no titles: `helper_core::log`). The fake helper's
+    // goes to its own folder, once that is known. A developer's copy keeps
+    // no file (tests start many): the installed helper's log stays its own.
+    if !dev {
+        log::init(&Engine::default_data_dir().join("logs"));
+    }
     // Straight after the lock, so a setup program that finds the lock also
     // finds someone to ask.
     let asks = Listener::open(name);
@@ -103,6 +112,7 @@ fn main() -> ExitCode {
         Ok(bound) => bound,
         Err(e) => {
             eprintln!("Offcut Helper: none of its ports is free ({e})");
+            log::problem("start", "no_free_port");
             return ExitCode::from(1);
         }
     };
@@ -118,9 +128,40 @@ fn main() -> ExitCode {
     };
     let activity = Arc::clone(&cfg.activity);
     let engine = Arc::clone(&cfg.engine);
+    if opts.fake {
+        log::init(&engine.data_dir.join("logs"));
+    }
+    let build = build_name(&opts);
+    log::event(
+        "start",
+        &[
+            ("version", Field::version(version)),
+            ("build", Field::Word(build)),
+            ("port", Field::Num(port.into())),
+            ("after_update", Field::Num(opts.after_update.into())),
+        ],
+    );
 
     let quit_tray = if opts.tray {
-        tray::start(format!("Offcut Helper {version} · port {port}"))
+        let shown = Arc::clone(&engine);
+        let details = move || {
+            let (number, release, patch) = registry::windows_build();
+            details::text(&details::Details {
+                version,
+                build,
+                port,
+                windows: details::windows_line(number, release.as_deref(), patch),
+                tools: shown.versions(),
+                update: UPDATER.get().map(|u| u.status()),
+                free_bytes: shown.free_bytes_at(&helper_core::sys::profile_dir()),
+                busy: shown.jobs.busy(),
+                errors: log::last_errors(),
+            })
+        };
+        tray::start(
+            format!("Offcut Helper {version} · port {port}"),
+            Box::new(details),
+        )
     } else {
         None
     };
@@ -145,7 +186,9 @@ fn main() -> ExitCode {
         updater.on_restart(move || {
             if let Err(e) = updates::start_again(&args) {
                 eprintln!("Offcut Helper: the new version could not be started ({e})");
+                log::problem("update", "not_started_again");
             }
+            log::event("quit", &[("why", Field::Word("update"))]);
             quit(quit_tray);
         });
         updater.start(updates::START_DELAY);
@@ -192,7 +235,18 @@ fn config(opts: &Options) -> std::io::Result<Config> {
         let engine = Arc::clone(&cfg.engine);
         let _ = std::thread::Builder::new()
             .name("versions".into())
-            .spawn(move || engine.set_versions(engine.tools.versions()));
+            .spawn(move || {
+                let v = engine.tools.versions();
+                log::event(
+                    "tools",
+                    &[
+                        ("ytdlp", Field::version_of(v.ytdlp.as_deref())),
+                        ("deno", Field::version_of(v.deno.as_deref())),
+                        ("ffmpeg", Field::version_of(v.ffmpeg.as_deref())),
+                    ],
+                );
+                engine.set_versions(v);
+            });
         cfg
     };
     cfg.fake = opts.fake;
@@ -229,10 +283,24 @@ fn watch_idle(activity: Arc<Activity>, limit: Duration, tray: Option<tray::QuitH
                     break;
                 }
             }
+            log::event("quit", &[("why", Field::Word("idle"))]);
             quit(tray);
         });
     if spawned.is_err() {
         eprintln!("Offcut Helper: no idle watch; it will run until closed");
+    }
+}
+
+/// The word for this build in the log and in "Copy details".
+fn build_name(opts: &Options) -> &'static str {
+    if opts.fake {
+        "fake"
+    } else if cfg!(feature = "store") {
+        "store"
+    } else if updates::this_build(opts) == updates::Source::Official {
+        "installer"
+    } else {
+        "developer"
     }
 }
 
@@ -292,6 +360,7 @@ fn watch_control(
                     None => return,
                 }
             }
+            log::event("quit", &[("why", Field::Word("asked"))]);
             quit(tray);
         });
     if spawned.is_err() {

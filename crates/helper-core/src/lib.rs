@@ -16,6 +16,7 @@ pub mod idle;
 pub mod job;
 pub mod join;
 pub mod link;
+pub mod log;
 pub mod manifest;
 pub mod mp4;
 pub mod net;

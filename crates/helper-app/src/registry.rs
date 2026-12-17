@@ -4,15 +4,17 @@
 //! `--unregister-link` removes them. The helper never registers at start.
 //!
 //! Also the version Windows shows under "Installed apps" (H14): the setup
-//! program wrote it, and a helper that updated itself corrects it.
+//! program wrote it, and a helper that updated itself corrects it. And the
+//! Windows build, read for "Copy details" (H15).
 #![allow(unsafe_code)]
 
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, KEY_WRITE, REG_OPTION_NON_VOLATILE,
+    REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW,
+    RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 
 /// The link's key name: the scheme itself.
@@ -133,6 +135,64 @@ pub fn note_version(path: &str, version: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
+const WINDOWS_KEY: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+
+/// A text value of Windows' own version key.
+fn windows_text(name: &str) -> Option<String> {
+    let (path_w, name_w) = (wide(WINDOWS_KEY), wide(name));
+    let mut buf = [0u16; 64];
+    let mut bytes = (buf.len() * 2) as u32;
+    // SAFETY: both strings are NUL-terminated and outlive the call; `buf`
+    // is writable for `bytes` bytes, and Windows writes back how many it used.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            path_w.as_ptr(),
+            name_w.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if code != ERROR_SUCCESS {
+        return None;
+    }
+    let len = (bytes as usize / 2).min(buf.len());
+    let text = String::from_utf16_lossy(&buf[..len]);
+    Some(text.trim_end_matches('\0').to_string())
+}
+
+/// A number value of Windows' own version key.
+fn windows_number(name: &str) -> Option<u32> {
+    let (path_w, name_w) = (wide(WINDOWS_KEY), wide(name));
+    let mut value = 0u32;
+    let mut bytes = size_of::<u32>() as u32;
+    // SAFETY: as above; `value` is writable for its own four bytes.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            path_w.as_ptr(),
+            name_w.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            std::ptr::from_mut(&mut value).cast(),
+            &mut bytes,
+        )
+    };
+    (code == ERROR_SUCCESS).then_some(value)
+}
+
+/// This Windows: its build number, its release name (`24H2`) and its
+/// update number, as far as the registry tells.
+pub fn windows_build() -> (Option<u32>, Option<String>, Option<u32>) {
+    (
+        windows_text("CurrentBuildNumber").and_then(|b| b.trim().parse().ok()),
+        windows_text("DisplayVersion"),
+        windows_number("UBR"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::process::Command;
@@ -165,5 +225,13 @@ mod tests {
             .output();
         assert!(found && text.contains("0.2.0") && text.contains("Offcut Helper 0.2.0"));
         assert!(!text.contains("0.1.0"));
+    }
+
+    #[test]
+    fn this_windows_tells_its_build() {
+        let (build, release, _patch) = windows_build();
+        // Windows 10 began at build 10240.
+        assert!(build.is_some_and(|b| b >= 10_240), "{build:?}");
+        assert!(release.is_none_or(|r| r.len() <= 16));
     }
 }

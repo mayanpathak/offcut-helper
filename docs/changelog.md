@@ -273,3 +273,29 @@
   - Clippy with warnings as errors clean on the whole workspace and on the `store` build; format clean.
 - **The one real check** (the founder's yes; not YouTube; kept as an ignored test, run by hand, never in CI): yt-dlp's newest official release was fetched from GitHub through the helper's own steps: version 2026.12.12 read from the "latest" link, the signature good, 23.7 MB downloaded and matched, the program ran and said 2026.12.12; 32 s.
 - **Not run:** a real update from Offcut's file host (nothing is uploaded yet: H16); the setup's end-to-end runs (they run once more at the end of this batch, after H15).
+
+## Entry 23 — H15: the log, and "Copy details" (2026-12-17)
+- **The log** (`helper_core::log`): one small file in the helper's own folder, `%LOCALAPPDATA%\OffcutHelper\logs\helper.log` (at 512 KB it becomes `helper.old.log` and a new one starts; the uninstaller removes both). The installer's build has no console, so until now it kept no record at all. A developer's copy keeps a log file only in `--fake` mode, in the fake helper's own temp folder, so tests never write into the installed helper's log.
+- **It cannot hold a link, a video's ID or a title, because there is no way to hand one in** (D-13). A line is a time, an event's fixed name and a few fields, and a field is a number, a contract error code, a version number (digits and dots only, whatever the text was) or a word written in the program itself. No call takes free text. Windows' error texts are never written either (they can name a folder): only their number.
+- **What is written:** the start (version, build, port), the tools' versions, each probe (how long it took, or its error code), each job's start (whole, part or ranges; how many pieces; the height) and end (ready, failed or cancelled; bytes; files; the code), the update steps (the list's serial, a tool updated, a new helper ready, put in place, or why not), and why the helper quit (idle, the menu, asked by setup, an update). Example: `2026-12-17T14:02:11Z job_end state=failed bytes=12345 files=0 code=no_network`.
+- **"Copy details"** is in the tray menu (plain text, reachable by keyboard), above "Quit". It puts these lines on the clipboard, for a support message:
+  ```
+  Offcut Helper 0.1.0 (installer build), port 38917
+  Windows 11 24H2 (build 26300.1234)
+  Tools: yt-dlp 2026.12.12, Deno 2.9.9, ffmpeg 9.0.3
+  Update: none
+  Free disk space: 120 GB
+  Downloading now: no
+  Last errors (UTC, newest first):
+    2026-12-17 14:02:11  job  no_network
+  ```
+  The last ten errors are kept in memory, as code and place only. The Windows line goes by the build number (Windows' own product name still says "Windows 10" on Windows 11).
+- **Decided unattended (reversible):** the log's file name, its size limit and its line format; ten errors in the details; times in UTC (a support reader may be anywhere); no message after copying (the menu simply closes).
+- **No library added.** Two more parts of Windows' own interface are used (the clipboard, and the memory it needs).
+- **Tests:**
+  - core **121 pass** (5 new): a line's exact form; dates across leap years; a version field keeps digits and dots only, so a link or a title printed by a broken tool cannot pass; the last ten errors newest first; a full log starts again and keeps the one before.
+  - server **66 pass** (1 new, its own program): a fake helper probes a video, is refused three others, downloads one whole and has a job refused; **the log then names every event and holds none of: the video IDs, the link, `youtu`, `http`, the title, the channel, the probe's ID, the job's ID**; every line is a time, a name and plain `key=value` fields.
+  - app **28 pass** (6 new): the details' exact lines; no updater and no errors read plainly; a tool's odd output cannot reach the details; the Windows line; this PC tells its build; and, **with the real program, its tray window is sent the menu's command and the text is read back from the Windows clipboard**: the nine lines, with the two refused probes as `extract_failed` and `private`, and nothing of what was asked for. The clipboard's own text is put back.
+  - Clippy with warnings as errors clean on the whole workspace and the `store` build; format clean.
+- **Real calls:** none.
+- **Not run:** the setup's end-to-end runs (next, once, at the end of the batch).

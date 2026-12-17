@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::contract::MAX_DURATION_MS;
 use crate::details::{Audio, Video};
+use crate::log::Field;
 use crate::probe::fps_value;
 use crate::{Busy, ErrorCode};
 
@@ -330,6 +331,22 @@ impl Job {
         f(&mut p);
         p.version += 1;
         let state = p.state;
+        if state.is_end() {
+            // How the job ended, once; never which video it was.
+            let code = p.error.as_ref().map(|refused| refused.code);
+            let mut fields = vec![
+                ("state", Field::Word(state.as_str())),
+                ("bytes", Field::Num(p.bytes_done)),
+                ("files", Field::Num(p.files.len() as u64)),
+            ];
+            if let Some(code) = code {
+                fields.push(("code", Field::Code(code)));
+            }
+            crate::log::event("job_end", &fields);
+            if let Some(code) = code {
+                crate::log::error("job", code);
+            }
+        }
         drop(p);
         self.changed.notify_all();
         if state.is_end() && state != State::Ready {

@@ -34,6 +34,7 @@ use std::time::Duration;
 
 use crate::hello::{Update, UpdateState};
 use crate::idle::Activity;
+use crate::log::{self, Field};
 use crate::manifest::{Manifest, ManifestError, PUBLIC_KEY_HEX, ToolEntry, Version, key_from_hex};
 use crate::net::Client;
 use crate::pgp::{self, RsaKey};
@@ -130,6 +131,21 @@ pub enum UpdateError {
     Disk,
     /// yt-dlp's newest release could not be told.
     NoVersion,
+}
+
+impl UpdateError {
+    /// The log's word for it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::NotThere => "not_there",
+            Self::BadSignature => "bad_signature",
+            Self::OlderList => "older_list",
+            Self::BadFile => "bad_file",
+            Self::Disk => "disk",
+            Self::NoVersion => "no_version",
+        }
+    }
 }
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -273,6 +289,10 @@ impl Updater {
             let mut inner = self.lock();
             if let Err(e) = result {
                 eprintln!("Offcut Helper: update: {e:?}");
+                // Being offline at a quiet check is no error worth keeping.
+                if force || e != UpdateError::Offline {
+                    log::problem("update", e.as_str());
+                }
                 // A helper that is ready stays ready. Otherwise the page is
                 // told only if it asked, or if this version was withdrawn.
                 if inner.status.state != UpdateState::Ready {
@@ -481,6 +501,14 @@ impl Updater {
         let mut inner = self.lock();
         inner.outdated = m.helper_outdated(&self.s.current);
         inner.manifest = Some(m.clone());
+        log::event(
+            "update_list",
+            &[
+                ("serial", Field::Num(m.serial)),
+                ("helper", Field::version(&m.helper.version)),
+                ("outdated", Field::Num(inner.outdated.into())),
+            ],
+        );
         Ok(m)
     }
 
@@ -511,6 +539,13 @@ impl Updater {
         swap(file, &dest, &old)?;
         // Gone at once unless the old program is still running.
         let _ = std::fs::remove_file(&old);
+        log::event(
+            "tool_updated",
+            &[
+                ("tool", Field::Word(tool.file)),
+                ("version", Field::version(&wanted.to_string())),
+            ],
+        );
         Ok(())
     }
 
@@ -584,6 +619,10 @@ impl Updater {
                 &m.helper.file.sha256,
             )?;
             self.lock().staged = Some((file, v.clone()));
+            log::event(
+                "helper_ready",
+                &[("version", Field::version(&v.to_string()))],
+            );
         }
         self.set(UpdateState::Ready, Some(&v));
         Ok(())
@@ -599,9 +638,14 @@ impl Updater {
         let old = self.s.install_dir.join(HELPER_OLD);
         if swap(&file, &dest, &old).is_err() {
             eprintln!("Offcut Helper: update: the new helper could not be put in place");
+            log::problem("update", "not_replaced");
             self.lock().staged = Some((file, version));
             return false;
         }
+        log::event(
+            "helper_replaced",
+            &[("version", Field::version(&version.to_string()))],
+        );
         true
     }
 }

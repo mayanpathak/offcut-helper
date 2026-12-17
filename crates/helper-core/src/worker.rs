@@ -16,6 +16,7 @@ use crate::engine::Engine;
 use crate::fetch::{self, FetchError, Meter, Source, Window};
 use crate::job::{AVC1, Delivered, Job, JobRequest, Phase, Refused, State, What};
 use crate::join::{Streams, delivered};
+use crate::log::Field;
 use crate::net::NetError;
 use crate::{ErrorCode, sys};
 
@@ -52,6 +53,29 @@ impl Engine {
     /// `POST /v1/jobs`: checks the request against its probe, then starts
     /// the job on its own thread. One job at a time (`helper_busy`).
     pub fn start_job(self: &Arc<Self>, body: &Value) -> Result<Arc<Job>, Refused> {
+        let result = self.start_job_unlogged(body);
+        match &result {
+            Ok(job) => {
+                let (kind, pieces) = match &job.what {
+                    What::Whole => ("whole", 1),
+                    What::Part(_) => ("part", 1),
+                    What::Ranges(list) => ("ranges", list.len() as u64),
+                };
+                crate::log::event(
+                    "job_start",
+                    &[
+                        ("kind", Field::Word(kind)),
+                        ("pieces", Field::Num(pieces)),
+                        ("height", Field::Num(job.video.height.into())),
+                    ],
+                );
+            }
+            Err(refused) => crate::log::error("job", refused.code),
+        }
+        result
+    }
+
+    fn start_job_unlogged(self: &Arc<Self>, body: &Value) -> Result<Arc<Job>, Refused> {
         let req = JobRequest::parse(body)?;
         let probe = self.probes.get(&req.probe_id)?;
         if self.jobs.busy() {

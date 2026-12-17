@@ -1,11 +1,14 @@
 //! The tray icon (plan §5: Windows 11 hides it by default, so the page shows
 //! all status). A hidden window owns it; its plain-text menu, reachable by
-//! mouse or keyboard, shows the version and port and offers "Quit".
-//! "Copy details" joins the menu in H15. If the tray cannot be made, the
-//! helper runs without it.
+//! mouse or keyboard, shows the version and port and offers "Copy details"
+//! (`details.rs`: versions and last error codes for a support message, no
+//! links or titles) and "Quit". If the tray cannot be made, the helper
+//! runs without it.
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
+
+use helper_core::log::{self, Field};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -30,11 +33,17 @@ const WM_TRAY: u32 = WM_APP + 1;
 /// The keyboard's "select" on the icon (`NIN_SELECT | NINF_KEY`).
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const ID_QUIT: usize = 1;
+/// "Copy details". Tests send the window this command.
+pub const ID_COPY: usize = 2;
 const ICON_ID: u32 = 1;
+/// The hidden window's class name.
+pub const WINDOW_CLASS: &str = "OffcutHelperTray";
 
 struct State {
     icon: HICON,
     status: String,
+    /// Makes the text for "Copy details", when asked.
+    details: Box<dyn Fn() -> String>,
     /// Explorer's "TaskbarCreated": the icon is added again after a restart.
     taskbar_created: u32,
 }
@@ -115,6 +124,7 @@ fn load_icon() -> HICON {
 fn show_menu(hwnd: HWND, anchor: Option<POINT>) {
     let status = STATE.with(|s| s.borrow().as_ref().map(|s| s.status.clone()));
     let status = wide(&status.unwrap_or_default());
+    let copy = wide("&Copy details");
     let quit = wide("&Quit Offcut Helper");
     let mut at = anchor.unwrap_or(POINT { x: 0, y: 0 });
     if anchor.is_none() {
@@ -131,6 +141,7 @@ fn show_menu(hwnd: HWND, anchor: Option<POINT>) {
         }
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, MF_STRING, ID_COPY, copy.as_ptr());
         AppendMenuW(menu, MF_STRING, ID_QUIT, quit.as_ptr());
         SetForegroundWindow(hwnd);
         TrackPopupMenu(menu, TPM_RIGHTBUTTON, at.x, at.y, 0, hwnd, std::ptr::null());
@@ -156,7 +167,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             0
         }
+        WM_COMMAND if (wp & 0xFFFF) == ID_COPY => {
+            let text = STATE.with(|s| s.borrow().as_ref().map(|s| (s.details)()));
+            let copied = text.is_some_and(|t| crate::clipboard::set_text(hwnd, &t));
+            log::event("details_copied", &[("ok", Field::Num(copied.into()))]);
+            0
+        }
         WM_COMMAND if (wp & 0xFFFF) == ID_QUIT => {
+            log::event("quit", &[("why", Field::Word("menu"))]);
             // SAFETY: posting to our own window.
             unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
             0
@@ -190,9 +208,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 }
 
 /// Makes the window and the icon on this thread. `status` is the menu's
-/// first, greyed line. `None` when Windows refuses either.
-pub fn start(status: String) -> Option<QuitHandle> {
-    let class = wide("OffcutHelperTray");
+/// first, greyed line; `details` makes the text "Copy details" copies.
+/// `None` when Windows refuses either.
+pub fn start(status: String, details: Box<dyn Fn() -> String>) -> Option<QuitHandle> {
+    let class = wide(WINDOW_CLASS);
     let title = wide("Offcut Helper");
     let taskbar = wide("TaskbarCreated");
     // SAFETY: every string is NUL-terminated and lives to the end of this
@@ -243,6 +262,7 @@ pub fn start(status: String) -> Option<QuitHandle> {
         *s.borrow_mut() = Some(State {
             icon,
             status,
+            details,
             taskbar_created,
         })
     });
