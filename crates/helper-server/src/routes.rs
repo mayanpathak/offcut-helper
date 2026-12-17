@@ -10,7 +10,7 @@ use crate::http::{Request, Response};
 use crate::{Config, files, jobs};
 
 /// What the helper can do in this build (contract §4, `features`).
-pub const FEATURES: &[&str] = &["captions", "stills"];
+pub const FEATURES: &[&str] = &["captions", "stills", "part"];
 
 pub fn route(req: &Request, cfg: &Config) -> Response {
     let segs: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();

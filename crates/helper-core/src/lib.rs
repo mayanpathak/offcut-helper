@@ -18,6 +18,7 @@ pub mod join;
 pub mod link;
 pub mod mp4;
 pub mod net;
+pub mod part;
 pub mod probe;
 pub mod refusal;
 pub mod sys;

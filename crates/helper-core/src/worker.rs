@@ -13,14 +13,14 @@ use serde_json::Value;
 use crate::contract::MAX_BYTES;
 use crate::details::{self, Audio, Video};
 use crate::engine::Engine;
-use crate::fetch::{self, FetchError, Meter, Source};
+use crate::fetch::{self, FetchError, Meter, Source, Window};
 use crate::job::{AVC1, Delivered, Job, JobRequest, Phase, Refused, State, What};
-use crate::join::delivered;
+use crate::join::{Streams, delivered};
 use crate::net::NetError;
 use crate::{ErrorCode, sys};
 
 /// The window of the speed shown to the page.
-const SPEED_WINDOW: Duration = Duration::from_secs(5);
+pub(crate) const SPEED_WINDOW: Duration = Duration::from_secs(5);
 
 /// Tries again after the first failure, at most (contract §7).
 pub const MAX_RESUMES: u32 = 5;
@@ -61,24 +61,32 @@ impl Engine {
         if !req.accept.iter().any(|c| c == AVC1) {
             return Err(ErrorCode::NoSupportedFormat.into());
         }
+        // A part of a video without an index is cut from the whole video,
+        // fetched at 720p at most (D-7).
+        let height = match req.what {
+            What::Part(_) if !probe.ranges => req.height.min(720),
+            _ => req.height,
+        };
         let video = d
-            .video_for(req.height)
+            .video_for(height)
             .ok_or(ErrorCode::NoSupportedFormat)?
             .clone();
         let audio = d.audio.clone().ok_or(ErrorCode::NoSupportedFormat)?;
         req.check_ranges(d.duration_ms)?;
-        if req.what != What::Whole {
-            // A part (H9a) and several ranges (H9b) are not in this build;
-            // `hello` does not name them.
-            return Err(ErrorCode::NotSupported.into());
-        }
-        if d.duration_ms > req.limit_ms() {
-            return Err(Refused::with(
-                ErrorCode::TooLongPickPart,
-                &[("limit_ms", req.limit_ms())],
-            ));
-        }
-        let expected = video.bytes.unwrap_or(0) + audio.bytes.unwrap_or(0);
+        let whole_bytes = video.bytes.unwrap_or(0) + audio.bytes.unwrap_or(0);
+        let expected = match &req.what {
+            What::Whole if d.duration_ms > req.limit_ms() => {
+                return Err(Refused::with(
+                    ErrorCode::TooLongPickPart,
+                    &[("limit_ms", req.limit_ms())],
+                ));
+            }
+            What::Whole => whole_bytes,
+            What::Part(_) if !probe.ranges => whole_bytes,
+            What::Part(r) => share(whole_bytes, r.end_ms - r.start_ms, d.duration_ms),
+            // Several ranges come with H9b; `hello` does not name them yet.
+            What::Ranges(_) => return Err(ErrorCode::NotSupported.into()),
+        };
         check_room(expected, self.free_bytes_at(&self.data_dir))?;
         let id = sys::new_id().map_err(|_| ErrorCode::Internal)?;
         let dir = self.data_dir.join("jobs").join(&id);
@@ -128,6 +136,16 @@ impl Engine {
     }
 }
 
+/// The bytes of `length_ms` out of a file of `whole` bytes lasting
+/// `duration_ms`, with one fragment's margin (about 12 s) for the edges.
+pub fn share(whole: u64, length_ms: u64, duration_ms: u64) -> u64 {
+    if duration_ms == 0 {
+        return whole;
+    }
+    let ms = (length_ms + 12_000).min(duration_ms);
+    u64::try_from(u128::from(whole) * u128::from(ms) / u128::from(duration_ms)).unwrap_or(whole)
+}
+
 fn disk_code(e: &std::io::Error) -> ErrorCode {
     if fetch::is_disk_full(e) {
         ErrorCode::DiskFull
@@ -165,9 +183,27 @@ impl From<FetchError> for Trouble {
 }
 
 /// The links a job fetches from; renewed when they expire.
-struct Links {
-    video: Video,
-    audio: Audio,
+pub(crate) struct Links {
+    pub video: Video,
+    pub audio: Audio,
+}
+
+impl Links {
+    pub fn video(&self) -> Source<'_> {
+        Source {
+            url: &self.video.url,
+            headers: &self.video.headers,
+            total: self.video.bytes,
+        }
+    }
+
+    pub fn audio(&self) -> Source<'_> {
+        Source {
+            url: &self.audio.url,
+            headers: &self.audio.headers,
+            total: self.audio.bytes,
+        }
+    }
 }
 
 /// The job's thread: its work with the computer kept awake, then its end
@@ -178,7 +214,23 @@ fn run(engine: &Engine, job: &Job, video_id: &str) {
         video: job.video.clone(),
         audio: job.audio.clone(),
     };
-    match whole(engine, job, video_id, &mut links) {
+    let mut tries = Tries {
+        engine,
+        job,
+        video_id,
+        used: 0,
+    };
+    job.update(|p| {
+        p.state = State::Downloading;
+        p.phase = Some(Phase::Video);
+    });
+    let done = match &job.what {
+        What::Whole => whole(engine, job, &mut tries, &mut links),
+        What::Part(r) => crate::part::part(engine, job, &mut tries, &mut links, *r),
+        // Refused at the start until H9b.
+        What::Ranges(_) => Err(ErrorCode::NotSupported.into()),
+    };
+    match done {
         Ok(files) => job.update(|p| {
             p.state = State::Ready;
             p.ready_at = Some(Instant::now());
@@ -205,7 +257,7 @@ fn run(engine: &Engine, job: &Job, video_id: &str) {
 }
 
 /// The tries of one job: shared by all its steps, at most [`MAX_RESUMES`].
-struct Tries<'a> {
+pub(crate) struct Tries<'a> {
     engine: &'a Engine,
     job: &'a Job,
     video_id: &'a str,
@@ -214,7 +266,7 @@ struct Tries<'a> {
 
 impl Tries<'_> {
     /// Runs `step` until it succeeds, tries run out, or the job is cancelled.
-    fn run<T>(
+    pub fn run<T>(
         &mut self,
         links: &mut Links,
         mut step: impl FnMut(&Links) -> Result<T, Trouble>,
@@ -305,76 +357,96 @@ impl Tries<'_> {
 fn whole(
     engine: &Engine,
     job: &Job,
-    video_id: &str,
+    tries: &mut Tries<'_>,
     links: &mut Links,
 ) -> Result<Vec<Delivered>, Refused> {
     let video_path = job.dir.join("video.part");
     let audio_path = job.dir.join("audio.part");
-    let mut tries = Tries {
-        engine,
-        job,
-        video_id,
-        used: 0,
-    };
     let mut meter = Meter::new(SPEED_WINDOW);
-    job.update(|p| {
-        p.state = State::Downloading;
-        p.phase = Some(Phase::Video);
-    });
     let audio_hint = job.audio.bytes.unwrap_or(0);
     let video_len = tries.run(links, |l| {
-        let src = Source {
-            url: &l.video.url,
-            headers: &l.video.headers,
-            total: l.video.bytes,
+        let src = l.video();
+        let w = Window {
+            base: 0,
+            from: 0,
+            to: src.total,
         };
-        stream(engine, job, &mut meter, src, &video_path, (0, audio_hint))
+        stream(
+            engine,
+            job,
+            &mut meter,
+            (src, w),
+            &video_path,
+            (0, audio_hint),
+        )
     })?;
     job.update(|p| p.phase = Some(Phase::Audio));
     tries.run(links, |l| {
-        let src = Source {
-            url: &l.audio.url,
-            headers: &l.audio.headers,
-            total: l.audio.bytes,
+        let src = l.audio();
+        let w = Window {
+            base: 0,
+            from: 0,
+            to: src.total,
         };
-        stream(engine, job, &mut meter, src, &audio_path, (video_len, 0))
+        stream(
+            engine,
+            job,
+            &mut meter,
+            (src, w),
+            &audio_path,
+            (video_len, 0),
+        )
     })?;
+    let out = job.dir.join("0.mp4");
+    let streams = Streams {
+        video: &video_path,
+        audio: &audio_path,
+        height: job.video.height,
+        fps: job.video.fps,
+        trim_ms: None,
+    };
+    let ms = join_step(engine, job, tries, links, &streams, &out)?;
+    let _ = std::fs::remove_file(&video_path);
+    let _ = std::fs::remove_file(&audio_path);
+    Ok(vec![delivered(0, &out, ms, 0)?])
+}
+
+/// `joining`, then the join, tried again if the tool crashed.
+pub(crate) fn join_step(
+    engine: &Engine,
+    job: &Job,
+    tries: &mut Tries<'_>,
+    links: &mut Links,
+    streams: &Streams<'_>,
+    out: &Path,
+) -> Result<u64, Refused> {
     job.update(|p| {
         p.state = State::Joining;
         p.phase = None;
         p.speed_bps = 0;
         p.eta_ms = None;
     });
-    let out = job.dir.join("0.mp4");
     let stop = || job.is_cancelled();
-    let ms = tries.run(links, |_| {
-        let joined = engine.joiner.join(
-            &video_path,
-            &audio_path,
-            &out,
-            job.video.height,
-            job.video.fps,
-            &stop,
-        );
-        joined.map_err(|code| match code {
-            ErrorCode::Cancelled => Trouble::Stop,
-            ErrorCode::MergeFailed => Trouble::Again(code),
-            other => Trouble::Fail(other.into()),
-        })
-    })?;
-    let _ = std::fs::remove_file(&video_path);
-    let _ = std::fs::remove_file(&audio_path);
-    Ok(vec![delivered(0, &out, ms, 0)?])
+    tries.run(links, |_| {
+        engine
+            .joiner
+            .join(streams, out, &stop)
+            .map_err(|code| match code {
+                ErrorCode::Cancelled => Trouble::Stop,
+                ErrorCode::MergeFailed => Trouble::Again(code),
+                other => Trouble::Fail(other.into()),
+            })
+    })
 }
 
-/// One stream into `path`. `(before, after)`: the bytes counted before
-/// this stream and still expected after it, for the job's totals. A file
-/// growing past the helper's cap stops with `too_long_pick_part`.
-fn stream(
+/// One stream's window into `path`. `(before, after)`: the bytes counted
+/// before this stream and still expected after it, for the job's totals.
+/// A file growing past the helper's cap stops with `too_long_pick_part`.
+pub(crate) fn stream(
     engine: &Engine,
     job: &Job,
     meter: &mut Meter,
-    src: Source<'_>,
+    (src, window): (Source<'_>, Window),
     path: &Path,
     (before, after): (u64, u64),
 ) -> Result<u64, Trouble> {
@@ -395,10 +467,11 @@ fn stream(
         });
         !job.is_cancelled()
     };
-    let fetched = fetch::fetch_to(
+    let fetched = fetch::fetch_window(
         &engine.net,
         src,
         path,
+        window,
         engine.timing.piece_bytes,
         &mut on_bytes,
     );

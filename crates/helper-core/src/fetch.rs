@@ -1,6 +1,7 @@
-//! Fetching a media file in ranged pieces (H1: YouTube serves large files
-//! fastest in pieces of about 10 MB), appended to a file on disk. A fetch
-//! starts from the file's current length, so bytes already on disk are kept.
+//! Fetching a media file, or a window of it, in ranged pieces (H1: YouTube
+//! serves large files fastest in pieces of about 10 MB), appended to a file
+//! on disk. A fetch starts after what the file already holds, so bytes
+//! already on disk are kept.
 
 use std::collections::VecDeque;
 use std::fs::OpenOptions;
@@ -70,39 +71,74 @@ pub fn fetch_to(
     piece: u64,
     on_bytes: &mut dyn FnMut(u64, Option<u64>) -> bool,
 ) -> Result<u64, FetchError> {
+    let window = Window {
+        base: 0,
+        from: 0,
+        to: src.total,
+    };
+    fetch_window(net, src, dest, window, piece, on_bytes)
+}
+
+/// Which bytes of the source go after which bytes of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// The file's own bytes before the window (a part's opening bytes).
+    pub base: u64,
+    /// The source's bytes `[from, to)`; `to` unknown: to the source's end.
+    pub from: u64,
+    pub to: Option<u64>,
+}
+
+/// Appends the source's bytes `[from, to)` to `dest`, which already holds
+/// `base` bytes of its own, starting after what an earlier try wrote.
+/// `on_bytes(window_bytes_now, window_size)`; returns the window's bytes.
+pub fn fetch_window(
+    net: &Client,
+    src: Source<'_>,
+    dest: &Path,
+    w: Window,
+    piece: u64,
+    on_bytes: &mut dyn FnMut(u64, Option<u64>) -> bool,
+) -> Result<u64, FetchError> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(dest)
         .map_err(FetchError::Disk)?;
-    let mut have = file.metadata().map_err(FetchError::Disk)?.len();
-    let mut total = src.total;
+    let length = file.metadata().map_err(FetchError::Disk)?.len();
+    let mut have = length
+        .checked_sub(w.base)
+        .ok_or_else(|| FetchError::Disk(std::io::ErrorKind::InvalidData.into()))?;
+    let mut to = w.to;
     let mut buf = vec![0u8; 256 * 1024];
     loop {
-        if total.is_some_and(|t| have >= t) {
+        let at = w.from + have;
+        let size = to.map(|t| t.saturating_sub(w.from));
+        if to.is_some_and(|t| at >= t) {
             return Ok(have);
         }
-        let last = match total {
-            Some(t) => (have + piece).min(t) - 1,
-            None => have + piece - 1,
+        let last = match to {
+            Some(t) => (at + piece).min(t) - 1,
+            None => at + piece - 1,
         };
         let mut r = net
-            .get(src.url, Some((have, Some(last))), src.headers)
+            .get(src.url, Some((at, Some(last))), src.headers)
             .map_err(FetchError::Net)?;
         match r.status {
             206 => {
-                if total.is_none() {
-                    total = r.range_total;
+                if to.is_none() {
+                    to = r.range_total;
                 }
             }
-            200 if have == 0 => total = total.or(r.content_length),
+            200 if at == 0 => to = to.or(r.content_length),
             // Asked past the end of a file whose size was not known.
-            416 if total.is_none() && have > 0 => return Ok(have),
+            416 if to.is_none() && have > 0 => return Ok(have),
             s => return Err(FetchError::Status(s)),
         }
+        let size = to.map(|t| t.saturating_sub(w.from)).or(size);
         // What this answer says it carries: the server clips the last piece
         // of a file whose size was not known.
-        let asked = last + 1 - have;
+        let asked = last + 1 - at;
         let expect = r.content_length.unwrap_or(asked);
         let mut got = 0u64;
         loop {
@@ -115,7 +151,7 @@ pub fn fetch_to(
             file.write_all(&buf[..n]).map_err(FetchError::Disk)?;
             got += n as u64;
             have += n as u64;
-            if !on_bytes(have, total) {
+            if !on_bytes(have, size) {
                 return Err(FetchError::Stopped);
             }
         }
@@ -126,11 +162,31 @@ pub fn fetch_to(
         if got < expect {
             return Err(FetchError::Net(NetError::Broken));
         }
-        if total.is_none() && got < asked {
-            // No size known and a short piece: the file ended inside it.
+        if to.is_none() && got < asked {
+            // No size known and a short piece: the source ended inside it.
             return Ok(have);
         }
     }
+}
+
+/// The first bytes of a source (for its index): `[0, n)` or fewer.
+pub fn head(net: &Client, src: Source<'_>, n: u64) -> Result<Vec<u8>, FetchError> {
+    bytes_at(net, src, 0, n)
+}
+
+/// The source's bytes `[at, at + n)` (fewer at its end), read whole.
+pub fn bytes_at(net: &Client, src: Source<'_>, at: u64, n: u64) -> Result<Vec<u8>, FetchError> {
+    let mut r = net
+        .get(src.url, Some((at, Some(at + n - 1))), src.headers)
+        .map_err(FetchError::Net)?;
+    if !matches!(r.status, 200 | 206) || (r.status == 200 && at > 0) {
+        return Err(FetchError::Status(r.status));
+    }
+    let mut out = Vec::new();
+    std::io::Read::take(&mut r, n)
+        .read_to_end(&mut out)
+        .map_err(|_| FetchError::Net(NetError::Broken))?;
+    Ok(out)
 }
 
 /// Bytes a second over the last few seconds, and the time left.

@@ -222,14 +222,14 @@ fn requests_the_helper_cannot_take_are_refused() {
             "bad_request",
         ),
         (
-            "a part (H9a)",
+            "a part longer than the page's limit",
             job_body(
                 &pid,
                 1080,
-                json!({ "part": { "start_ms": 0, "end_ms": 60_000 } }),
+                json!({ "part": { "start_ms": 0, "end_ms": 70_000 }, "max_duration_ms": 60_000 }),
             ),
-            501,
-            "not_supported",
+            422,
+            "too_long_pick_part",
         ),
         (
             "ranges (H9b)",

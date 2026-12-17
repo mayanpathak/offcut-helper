@@ -141,6 +141,97 @@ pub fn covering(frags: &[Fragment], from_ms: u64, to_ms: u64) -> &[Fragment] {
     frags.get(first..=last).unwrap_or(&[])
 }
 
+/// A box's children by their types, `path` deep (`moov/trak/mdia/mdhd`):
+/// the first match's body (after its header).
+fn child<'a>(buf: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
+    let (first, rest) = path.split_first()?;
+    let b = top_boxes(buf, 0).into_iter().find(|b| &b.kind == *first)?;
+    let start = usize::try_from(b.at + b.head).ok()?;
+    let end = usize::try_from(b.at + b.size).ok()?;
+    let body = buf.get(start..end)?;
+    if rest.is_empty() {
+        Some(body)
+    } else {
+        child(body, rest)
+    }
+}
+
+/// The media timescale in a fragmented file's `moov` (its first track).
+fn track_timescale(moov_body: &[u8]) -> Option<u64> {
+    let mdhd = child(moov_body, &[b"trak", b"mdia", b"mdhd"])?;
+    let at = if *mdhd.first()? == 1 { 20 } else { 12 };
+    (mdhd.len() >= at + 4).then(|| u64::from(be32(mdhd, at)))
+}
+
+/// A fragment's start in its track's ticks (`moof/traf/tfdt`).
+fn fragment_start(moof_body: &[u8]) -> Option<u64> {
+    let tfdt = child(moof_body, &[b"traf", b"tfdt"])?;
+    match tfdt.first()? {
+        1 if tfdt.len() >= 12 => Some(be64(tfdt, 4)),
+        0 if tfdt.len() >= 8 => Some(u64::from(be32(tfdt, 4))),
+        _ => None,
+    }
+}
+
+/// A fragmented file read without an index (D-7's fallback): the length
+/// of its opening bytes (everything before the first `moof`) and its
+/// fragments (`moof` and the `mdat` after it). `None` if the file is not
+/// fragmented. The last fragment's length is taken as the one before it.
+pub fn scan_fragments(path: &std::path::Path) -> std::io::Result<Option<(u64, Vec<Fragment>)>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut at = 0u64;
+    let mut init_len = None;
+    let mut scale = None;
+    let mut starts: Vec<(u64, u64)> = Vec::new();
+    while at + 8 <= len {
+        let mut head = [0u8; 16];
+        f.seek(SeekFrom::Start(at))?;
+        let n = f.read(&mut head)?;
+        let Some(b) = top_boxes(&head[..n], at).into_iter().next() else {
+            break;
+        };
+        if at + b.size > len {
+            break;
+        }
+        let small = b.size <= MOOV_LIMIT;
+        if (&b.kind == b"moov" || &b.kind == b"moof") && small {
+            let mut whole = vec![0u8; usize::try_from(b.size).unwrap_or(0)];
+            f.seek(SeekFrom::Start(at))?;
+            f.read_exact(&mut whole)?;
+            let body = &whole[b.head as usize..];
+            if &b.kind == b"moov" {
+                scale = track_timescale(body);
+            } else {
+                init_len.get_or_insert(at);
+                if let Some(t) = fragment_start(body) {
+                    starts.push((at, t));
+                }
+            }
+        }
+        at += b.size;
+    }
+    let (Some(init_len), Some(scale)) = (init_len, scale.filter(|s| *s > 0)) else {
+        return Ok(None);
+    };
+    let mut frags: Vec<Fragment> = Vec::with_capacity(starts.len());
+    for (i, (offset, ticks)) in starts.iter().enumerate() {
+        let next_offset = starts.get(i + 1).map_or(at, |n| n.0);
+        let length_ms = match starts.get(i + 1) {
+            Some((_, next)) => next.saturating_sub(*ticks) * 1000 / scale,
+            None => frags.last().map_or(0, |f| f.length_ms),
+        };
+        frags.push(Fragment {
+            start_ms: ticks * 1000 / scale,
+            length_ms,
+            offset: *offset,
+            bytes: next_offset - offset,
+        });
+    }
+    Ok(Some((init_len, frags)))
+}
+
 /// The largest `moov` read (a 3-hour file's is a few MB).
 const MOOV_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -268,6 +359,35 @@ mod tests {
         assert!(movie_duration_ms(&dir.join("no-such-file.mp4")).is_err());
         let _ = std::fs::remove_file(&joined);
         let _ = std::fs::remove_file(&frag);
+    }
+
+    #[test]
+    fn a_scan_finds_the_same_fragments_as_the_index() {
+        let with = fake("FAKEok00001", "136");
+        let IndexAt::Found { at, size } = find_index(&with[..4096]) else {
+            panic!("no index");
+        };
+        let indexed = parse_sidx(&with[at as usize..(at + size) as usize], at).unwrap_or_default();
+        let without = fake("FAKEnoindx1", "136");
+        let path = std::env::temp_dir().join(format!("mp4-scan-{}.mp4", std::process::id()));
+        assert!(std::fs::write(&path, &without).is_ok());
+        let (init, scanned) = scan_fragments(&path).ok().flatten().unwrap_or_default();
+        // The same fragments at the same times, shifted by the missing index.
+        assert_eq!(init, at);
+        assert_eq!(scanned.len(), indexed.len());
+        for (s, i) in scanned.iter().zip(&indexed) {
+            assert_eq!(
+                (s.start_ms, s.length_ms, s.bytes),
+                (i.start_ms, i.length_ms, i.bytes)
+            );
+            assert_eq!(s.offset + size, i.offset);
+        }
+        let end = scanned.last().map_or(0, |f| f.offset + f.bytes);
+        assert_eq!(end, without.len() as u64);
+        // A joined (normal) file is not fragmented: nothing to cut by.
+        assert!(std::fs::write(&path, fake_ytdlp::media::joined_stand_in(720, 30)).is_ok());
+        assert_eq!(scan_fragments(&path).ok(), Some(None));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
