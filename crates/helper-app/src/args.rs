@@ -3,13 +3,16 @@
 //! switch is for developers and tests: a debug build, or a release built
 //! with the `fake` feature, accepts them; the installer's build refuses them.
 //!
-//! Two switches are in every build, for the setup program and the
-//! uninstaller (`control.rs`): `--quit-if-idle` and `--quit`. They never
-//! come with a link, so no page can use them.
+//! Three switches are in every build: `--quit-if-idle` and `--quit`, for
+//! the setup program and the uninstaller (`control.rs`), and
+//! `--after-update`, with which a helper that has just replaced itself
+//! starts its new version (`updates.rs`). They never come with a link, so
+//! no page can use them.
 
 use std::time::Duration;
 
 use helper_core::IDLE_LIMIT;
+use helper_core::hello::UpdateState;
 
 use crate::control::Ask;
 
@@ -41,6 +44,16 @@ pub struct Options {
     pub link_key: Option<String>,
     /// `--quit-if-idle` / `--quit`: ask the running copy to quit, then exit.
     pub quit: Option<Ask>,
+    /// `--after-update`: started by the copy this one replaces; wait for it
+    /// to end instead of leaving at once.
+    pub after_update: bool,
+    /// `--update-state <state>`, with `--fake` only (contract §11).
+    pub update_state: Option<UpdateState>,
+    /// `--update-base <url>`: where a developer's build looks for updates
+    /// (it looks nowhere otherwise).
+    pub update_base: Option<String>,
+    /// `--update-key <64 hex>`: the key the list at `--update-base` is signed with.
+    pub update_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +97,10 @@ impl Default for Options {
             link_switch: None,
             link_key: None,
             quit: None,
+            after_update: false,
+            update_state: None,
+            update_base: None,
+            update_key: None,
         }
     }
 }
@@ -133,9 +150,21 @@ pub fn parse(args: &[String], dev: bool) -> Result<Options, ArgError> {
             o.quit = ask;
             continue;
         }
+        if a == "--after-update" {
+            o.after_update = true;
+            continue;
+        }
         let takes_value = matches!(
             a,
-            "--origin" | "--free-bytes" | "--idle-seconds" | "--port" | "--instance" | "--link-key"
+            "--origin"
+                | "--free-bytes"
+                | "--idle-seconds"
+                | "--port"
+                | "--instance"
+                | "--link-key"
+                | "--update-state"
+                | "--update-base"
+                | "--update-key"
         );
         let is_flag = matches!(
             a,
@@ -161,6 +190,19 @@ pub fn parse(args: &[String], dev: bool) -> Result<Options, ArgError> {
             "--origin" => o.origin = Some(value()?),
             "--instance" => o.instance = Some(value()?),
             "--link-key" => o.link_key = Some(value()?),
+            "--update-base" => o.update_base = Some(value()?),
+            "--update-key" => o.update_key = Some(value()?),
+            "--update-state" => {
+                let v = value()?;
+                o.update_state = Some(match v.as_str() {
+                    "none" => UpdateState::None,
+                    "available" => UpdateState::Available,
+                    "downloading" => UpdateState::Downloading,
+                    "ready" => UpdateState::Ready,
+                    "failed" => UpdateState::Failed,
+                    _ => return Err(bad(&v)),
+                });
+            }
             "--free-bytes" => {
                 let v = value()?;
                 o.free_bytes = Some(v.parse().map_err(|_| bad(&v))?);
@@ -176,13 +218,16 @@ pub fn parse(args: &[String], dev: bool) -> Result<Options, ArgError> {
             _ => return Err(ArgError::Unknown(a.to_string())),
         }
     }
-    if o.by_link && o.quit.is_some() {
+    if o.by_link && (o.quit.is_some() || o.after_update) {
         return Err(ArgError::BadLink);
     }
-    if (o.origin.is_some() || o.free_bytes.is_some()) && !o.fake {
+    if (o.origin.is_some() || o.free_bytes.is_some() || o.update_state.is_some()) && !o.fake {
         return Err(ArgError::Unknown(
-            "--origin and --free-bytes need --fake".into(),
+            "--origin, --free-bytes and --update-state need --fake".into(),
         ));
+    }
+    if o.update_key.is_some() && o.update_base.is_none() {
+        return Err(ArgError::Unknown("--update-key needs --update-base".into()));
     }
     Ok(o)
 }
@@ -194,6 +239,41 @@ mod tests {
     fn p(args: &[&str], dev: bool) -> Result<Options, ArgError> {
         let v: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         parse(&v, dev)
+    }
+
+    #[test]
+    fn the_update_switches() {
+        // The restart after an update: every build, never beside a link.
+        assert!(p(&["--after-update"], false).is_ok_and(|o| o.after_update));
+        assert_eq!(
+            p(&["offcut-helper://start", "--after-update"], false),
+            Err(ArgError::BadLink)
+        );
+        // The rest are a developer's.
+        for switch in ["--update-state", "--update-base", "--update-key"] {
+            assert_eq!(
+                p(&[switch, "x"], false),
+                Err(ArgError::NotInThisBuild(switch.into()))
+            );
+        }
+        let o = p(&["--fake", "--update-state", "ready"], true);
+        assert_eq!(o.map(|o| o.update_state), Ok(Some(UpdateState::Ready)));
+        assert!(p(&["--fake", "--update-state", "soon"], true).is_err());
+        assert!(
+            p(&["--update-state", "ready"], true).is_err(),
+            "needs --fake"
+        );
+        assert!(p(&["--update-key", "00"], true).is_err(), "needs a base");
+        let o = p(
+            &[
+                "--update-base",
+                "http://127.0.0.1:1/u",
+                "--update-key",
+                "ab",
+            ],
+            true,
+        );
+        assert!(o.is_ok_and(|o| o.update_base.is_some() && o.update_key.is_some()));
     }
 
     #[test]

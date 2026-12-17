@@ -32,6 +32,15 @@ pub fn start(tag: &str) -> Fake {
 }
 
 pub fn start_with(tag: &str, adjust: impl FnOnce(&mut Engine)) -> Fake {
+    start_cfg(tag, adjust, |_| {})
+}
+
+/// As [`start_with`], and the server's own settings can be changed too.
+pub fn start_cfg(
+    tag: &str,
+    adjust: impl FnOnce(&mut Engine),
+    tune: impl FnOnce(&mut Config),
+) -> Fake {
     let activity = Activity::new();
     let dir = fake::temp_data_dir(tag);
     let _ = std::fs::remove_dir_all(&dir);
@@ -43,6 +52,7 @@ pub fn start_with(tag: &str, adjust: impl FnOnce(&mut Engine)) -> Fake {
     adjust(&mut engine);
     let mut cfg = Config::with_engine(engine, activity);
     cfg.fake = true;
+    tune(&mut cfg);
     let (listener, port) = bind(&[0]).unwrap_or_else(|e| panic!("bind: {e}"));
     let served = cfg.clone();
     std::thread::spawn(move || serve(listener, port, served));

@@ -13,17 +13,20 @@ use windows_sys::Win32::Networking::WinSock::{
     WSADATA, WSAGetLastError, WSASocketW, WSAStartup, bind, closesocket, listen, setsockopt,
 };
 use windows_sys::Win32::Security::Cryptography::{
-    BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-    BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptGenRandom, BCryptHashData,
+    BCRYPT_HASH_HANDLE, BCRYPT_KEY_HANDLE, BCRYPT_PAD_PKCS1, BCRYPT_PKCS1_PADDING_INFO,
+    BCRYPT_RSA_ALG_HANDLE, BCRYPT_RSAPUBLIC_BLOB, BCRYPT_RSAPUBLIC_MAGIC, BCRYPT_SHA256_ALG_HANDLE,
+    BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA512_ALGORITHM, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+    BCryptCreateHash, BCryptDestroyHash, BCryptDestroyKey, BCryptFinishHash, BCryptGenRandom,
+    BCryptHashData, BCryptImportKeyPair, BCryptVerifySignature,
 };
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::Power::{
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
 
-/// 16 random bytes from Windows' system generator.
-pub fn random_16() -> std::io::Result<[u8; 16]> {
-    let mut buf = [0u8; 16];
+/// Random bytes from Windows' system generator.
+pub fn random_bytes<const N: usize>() -> std::io::Result<[u8; N]> {
+    let mut buf = [0u8; N];
     // SAFETY: `buf` is a live, writable buffer of exactly the length passed;
     // a null algorithm handle is allowed with BCRYPT_USE_SYSTEM_PREFERRED_RNG.
     let status = unsafe {
@@ -42,9 +45,98 @@ pub fn random_16() -> std::io::Result<[u8; 16]> {
     Ok(buf)
 }
 
+/// 16 random bytes from Windows' system generator.
+pub fn random_16() -> std::io::Result<[u8; 16]> {
+    random_bytes()
+}
+
 /// A new ID: 128 random bits as 32 lowercase hex characters (contract §2).
 pub fn new_id() -> std::io::Result<String> {
     Ok(random_16()?.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The hash a signature was made over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignedHash {
+    Sha256,
+    Sha512,
+}
+
+/// Checks an RSA signature (PKCS #1 v1.5) with Windows' own CNG: `digest`
+/// is the hash of the signed bytes; the key is its modulus and public
+/// exponent, big-endian as OpenPGP and X.509 write them. Any failure,
+/// malformed input included, is `false`.
+pub fn rsa_pkcs1_verify(
+    modulus: &[u8],
+    exponent: &[u8],
+    hash: SignedHash,
+    digest: &[u8],
+    signature: &[u8],
+) -> bool {
+    let strip = |v: &[u8]| -> Vec<u8> { v.iter().copied().skip_while(|b| *b == 0).collect() };
+    let (n, e, sig) = (strip(modulus), strip(exponent), strip(signature));
+    if n.len() < 256 || n.len() > 1024 || e.is_empty() || e.len() > 8 || sig.len() > n.len() {
+        // Under 2048 bits is not accepted at all.
+        return false;
+    }
+    // The signature as wide as the modulus, zeroes in front.
+    let mut padded = vec![0u8; n.len() - sig.len()];
+    padded.extend_from_slice(&sig);
+    // BCRYPT_RSAKEY_BLOB: six little-endian numbers, then exponent and modulus.
+    let mut blob = Vec::with_capacity(24 + e.len() + n.len());
+    for field in [
+        BCRYPT_RSAPUBLIC_MAGIC,
+        (n.len() * 8) as u32,
+        e.len() as u32,
+        n.len() as u32,
+        0,
+        0,
+    ] {
+        blob.extend_from_slice(&field.to_le_bytes());
+    }
+    blob.extend_from_slice(&e);
+    blob.extend_from_slice(&n);
+
+    let mut key: BCRYPT_KEY_HANDLE = std::ptr::null_mut();
+    // SAFETY: the RSA pseudo-handle needs no provider; `blob` is a whole
+    // public-key blob of the length passed; `key` is a live out pointer.
+    let imported = unsafe {
+        BCryptImportKeyPair(
+            BCRYPT_RSA_ALG_HANDLE,
+            std::ptr::null_mut(),
+            BCRYPT_RSAPUBLIC_BLOB,
+            &mut key,
+            blob.as_ptr(),
+            blob.len() as u32,
+            0,
+        )
+    };
+    if imported < 0 {
+        return false;
+    }
+    let padding = BCRYPT_PKCS1_PADDING_INFO {
+        pszAlgId: match hash {
+            SignedHash::Sha256 => BCRYPT_SHA256_ALGORITHM,
+            SignedHash::Sha512 => BCRYPT_SHA512_ALGORITHM,
+        },
+    };
+    // SAFETY: `key` was imported above and is destroyed once, below; the
+    // padding info, the digest and the signature outlive the call and are
+    // readable for the lengths passed.
+    let verified = unsafe {
+        let status = BCryptVerifySignature(
+            key,
+            std::ptr::from_ref(&padding).cast(),
+            digest.as_ptr(),
+            digest.len() as u32,
+            padded.as_ptr(),
+            padded.len() as u32,
+            BCRYPT_PAD_PKCS1,
+        );
+        BCryptDestroyKey(key);
+        status
+    };
+    verified == 0
 }
 
 /// Free bytes available to this user on the disk that holds `path`.

@@ -193,7 +193,7 @@ fn unknown_paths_and_unbuilt_calls_answer_the_contracts_errors() {
     assert_eq!(a.status, 404);
     assert_eq!(a.json()["error"]["code"], "not_found");
     assert_eq!(a.header("Access-Control-Allow-Origin").as_deref(), Some(O));
-    // The helper's own update comes with H14: until then, `not_supported`.
+    // No updater in this build (as in the Store's): `not_supported`.
     let b = send(
         port,
         &format!(

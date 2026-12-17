@@ -1,8 +1,8 @@
-//! The contract's calls (§4–§7). A call not in this build (`update`, H14)
-//! answers `not_supported`; any other path `not_found`.
+//! The contract's calls (§4–§7). A call not in this build (`update` where
+//! there is no updater) answers `not_supported`; any other path `not_found`.
 
 use helper_core::ErrorCode;
-use helper_core::hello::Hello;
+use helper_core::hello::{Hello, Update};
 use helper_core::sys;
 use serde_json::Value;
 
@@ -14,9 +14,18 @@ pub const FEATURES: &[&str] = &["captions", "stills", "part", "ranges"];
 
 pub fn route(req: &Request, cfg: &Config) -> Response {
     let segs: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
+    // A withdrawn helper starts no new work (contract §3, `helper_outdated`);
+    // what is already running, and `hello` and `update`, go on.
+    let starts_work = matches!(
+        (req.method.as_str(), segs.as_slice()),
+        ("POST", ["v1", "probe" | "jobs"])
+    );
+    if starts_work && cfg.updater.as_ref().is_some_and(|u| u.helper_outdated()) {
+        return error(ErrorCode::HelperOutdated);
+    }
     match (req.method.as_str(), segs.as_slice()) {
         ("GET", ["v1", "hello"]) => hello(cfg),
-        ("POST", ["v1", "update"]) => error(ErrorCode::NotSupported),
+        ("POST", ["v1", "update"]) => update(cfg),
         ("POST", ["v1", "probe"]) => probe(req, cfg),
         ("GET", ["v1", "probes", id, "thumbnail"]) => thumbnail(id, cfg),
         ("GET", ["v1", "probes", id, "captions"]) => captions(req, id, cfg),
@@ -50,9 +59,34 @@ fn hello(cfg: &Config) -> Response {
     if cfg.fake {
         h.fake = Some(true);
     }
+    if let Some(u) = update_state(cfg) {
+        h.update = u;
+    }
     match serde_json::to_value(&h) {
         Ok(v) => ok_json(&v),
         Err(_) => error(ErrorCode::Internal),
+    }
+}
+
+/// The update state, where this build has one to tell.
+fn update_state(cfg: &Config) -> Option<Update> {
+    match &cfg.updater {
+        Some(u) => Some(u.status()),
+        None => cfg.fake_update.clone(),
+    }
+}
+
+/// `POST /v1/update` (contract §4): check now, and put a new helper in
+/// place as soon as no job runs. `202` with the update object.
+fn update(cfg: &Config) -> Response {
+    let state = match &cfg.updater {
+        Some(u) => Some(u.request()),
+        None => cfg.fake_update.clone(),
+    };
+    match state.map(|s| serde_json::to_value(&s)) {
+        Some(Ok(v)) => Response::json(202, &v),
+        Some(Err(_)) => error(ErrorCode::Internal),
+        None => error(ErrorCode::NotSupported),
     }
 }
 

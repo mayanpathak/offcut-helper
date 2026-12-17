@@ -3,3 +3,6 @@
 bundle/tools.lock text eol=lf
 licenses/** text eol=lf
 *.cmd text eol=crlf
+# Signed files and their signatures must stay byte for byte.
+crates/helper-core/tests/samples/update/** -text
+keys/** text eol=lf

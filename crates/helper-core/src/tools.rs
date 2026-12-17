@@ -70,7 +70,9 @@ fn on_path(file: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn version(exe: &Path, flag: &str) -> Option<String> {
+/// Runs `exe` with `flag` and reads the version it prints; `None` when it
+/// does not start, does not answer in 20 s, or prints no version.
+pub fn version(exe: &Path, flag: &str) -> Option<String> {
     let mut cmd = Command::new(exe);
     cmd.arg(flag)
         .stdin(Stdio::null())

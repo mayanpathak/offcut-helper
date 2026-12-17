@@ -21,3 +21,9 @@ workspace = true
 [features]
 # Allows `--fake` in a release build (contract §11). The installer's build has it off.
 fake = []
+# The Microsoft Store's build: no updater (the Store replaces the whole
+# package), so `POST /v1/update` answers `not_supported`.
+store = []
+
+[dev-dependencies]
+ed25519-dalek = { workspace = true }

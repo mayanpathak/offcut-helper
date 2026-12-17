@@ -3,9 +3,11 @@
 //! The second module of the helper with `unsafe` code; every call is a plain
 //! WinHTTP call on handles this module owns.
 //!
-//! Only YouTube's own hosts are fetched (contract §9); `Mode::Loopback`
-//! (tests and `--fake`) fetches only from 127.0.0.1. Redirects are followed
-//! by hand, at most three, each to an allowed host. Cookies are off.
+//! Only YouTube's own hosts are fetched (contract §9), and, by the updater
+//! alone (`Mode::Updates`), the helper's update files: Offcut's file host
+//! and GitHub's release hosts. `Mode::Loopback` (tests and `--fake`) fetches
+//! only from 127.0.0.1. Redirects are followed by hand, at most three, each
+//! to an allowed host. Cookies are off.
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
@@ -34,6 +36,26 @@ pub enum Mode {
     Internet,
     /// 127.0.0.1 only, over plain HTTP: the fake YouTube.
     Loopback,
+    /// The update files' hosts over HTTPS ([`UPDATE_HOSTS`]): never YouTube,
+    /// as the YouTube client never reaches these.
+    Updates,
+}
+
+/// Where update files come from (contract §9, "the helper's update files"):
+/// Offcut's file host (the signed list, the helper, Deno, ffmpeg), and
+/// GitHub, where yt-dlp publishes its releases, with the two hosts GitHub
+/// sends a release download to.
+pub const UPDATE_HOSTS: [&str; 4] = [
+    "pub-f3fc62bf02b24aa59053b79f34d13f56.r2.dev",
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+];
+
+/// One of [`UPDATE_HOSTS`], exactly: no subdomains.
+pub fn is_update_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    UPDATE_HOSTS.contains(&h.as_str())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +164,7 @@ impl Client {
     pub fn new(mode: Mode) -> Self {
         let agent = wide("OffcutHelper/0.1");
         let access = match mode {
-            Mode::Internet => WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            Mode::Internet | Mode::Updates => WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             Mode::Loopback => WINHTTP_ACCESS_TYPE_NO_PROXY,
         };
         // SAFETY: `agent` is NUL-terminated and outlives the call; null proxy
@@ -181,6 +203,7 @@ impl Client {
         let allowed = match self.mode {
             Mode::Internet => t.secure && is_youtube_host(&t.host),
             Mode::Loopback => !t.secure && t.host == "127.0.0.1",
+            Mode::Updates => t.secure && is_update_host(&t.host),
         };
         if allowed {
             Ok(t)
@@ -213,6 +236,22 @@ impl Client {
             target = self.target(&next)?;
         }
         Err(NetError::NotAllowed)
+    }
+
+    /// Where `url` redirects to, without going there; `None` when it does
+    /// not redirect. (yt-dlp's "latest release" link names the version.)
+    pub fn redirect_of(&self, url: &str) -> Result<Option<String>, NetError> {
+        if let Some(e) = &self.open_error {
+            return Err(e.clone());
+        }
+        let target = self.target(url)?;
+        let response = self.once(&target, None, &[])?;
+        if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(None);
+        }
+        Ok(response
+            .header_text(WINHTTP_QUERY_LOCATION)
+            .map(|location| resolve(&target, &location)))
     }
 
     /// The whole body of a `200`, at most `limit` bytes; else `Err` with the status.

@@ -18,8 +18,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use helper_core::engine::Engine;
+use helper_core::hello::Update;
 use helper_core::net::{Client, Mode};
 use helper_core::tools::Tools;
+use helper_core::update::Updater;
 use helper_core::ytdlp::Source;
 use helper_core::{Activity, ErrorCode, Origins};
 
@@ -45,6 +47,13 @@ pub struct Config {
     pub activity: Arc<Activity>,
     /// Probes, jobs, tools and the HTTP client.
     pub engine: Arc<Engine>,
+    /// Updates (H14). `None` in a Store build (the Store replaces the whole
+    /// package), in `--fake` and in a developer's run: `POST /v1/update`
+    /// then answers `not_supported`.
+    pub updater: Option<Arc<Updater>>,
+    /// `--fake --update-state` (contract §11): the update state `hello`
+    /// shows and `POST /v1/update` answers, so the page's card can be shown.
+    pub fake_update: Option<Update>,
 }
 
 impl Config {
@@ -82,6 +91,8 @@ impl Config {
             fake: false,
             activity,
             engine,
+            updater: None,
+            fake_update: None,
         }
     }
 }

@@ -1,7 +1,8 @@
 //! Offcut Helper. Started with nothing, or by the browser with exactly
 //! `offcut-helper://start` (plan D-2, D-4); one copy per session; serves the
 //! contract on the first free port of its three on 127.0.0.1; shows a tray
-//! icon; quits after 10 idle minutes (contract §7).
+//! icon; quits after 10 idle minutes (contract §7). The installer's build
+//! keeps itself and its tools up to date (`updates.rs`).
 //!
 //! Developer switches (`--fake`, `--port`, `--register-link`, …: `args.rs`)
 //! need a debug build or the `fake` feature. A release build has no console.
@@ -12,12 +13,16 @@ mod control;
 mod instance;
 mod registry;
 mod tray;
+mod updates;
 
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use helper_core::engine::Engine;
+use helper_core::hello::{Update, UpdateState};
+use helper_core::net::Client;
+use helper_core::update::Updater;
 use helper_core::{Activity, PORTS};
 use helper_server::{Config, bind, serve};
 
@@ -28,6 +33,10 @@ use crate::instance::Claim;
 /// Exit codes: 0 done (or another copy already runs), 1 could not start,
 /// 2 arguments refused; for `--quit-if-idle` and `--quit`, see `control.rs`.
 const REFUSED: u8 = 2;
+
+/// The updater, where this build has one: the ways out of the program
+/// (`quit`, the tray's loop ending) put a ready new helper in place.
+static UPDATER: OnceLock<Arc<Updater>> = OnceLock::new();
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -50,7 +59,13 @@ fn main() -> ExitCode {
             Answer::Silent => ExitCode::from(control::EXIT_NO_ANSWER),
         };
     }
-    let _instance = match instance::claim(name) {
+    // The new copy after an update waits for the old one to end.
+    let wait = if opts.after_update {
+        updates::WAIT_FOR_OLD
+    } else {
+        instance::WAIT_FOR_QUITTING
+    };
+    let _instance = match instance::claim_within(name, wait) {
         Ok(Claim::First(i)) => i,
         // The page finds the copy that is already running.
         Ok(Claim::Taken) => return ExitCode::SUCCESS,
@@ -69,8 +84,22 @@ fn main() -> ExitCode {
     if !control::tie_children_to_this_process() {
         eprintln!("Offcut Helper: its tools are not tied to it");
     }
+    // A new helper that was ready when the last run ended without a word
+    // (Windows shutting down) goes in now, before anything is served.
+    let update = updates::settings(&opts, &Engine::default_data_dir());
+    if let Some((settings, mode)) = &update
+        && !opts.fake
+        && Updater::new(settings.clone(), Client::new(*mode), Activity::new()).apply_on_exit()
+        && updates::start_again(&raw).is_ok()
+    {
+        return ExitCode::SUCCESS;
+    }
+    if updates::this_build(&opts) == updates::Source::Official {
+        // After an update, "Installed apps" shows this version.
+        let _ = registry::note_version(registry::INSTALLED_KEY, env!("CARGO_PKG_VERSION"));
+    }
     let ports: Vec<u16> = opts.port.map_or(PORTS.to_vec(), |p| vec![p]);
-    let (listener, port) = match bind(&ports) {
+    let (listener, port) = match bind_ports(&ports, opts.after_update) {
         Ok(bound) => bound,
         Err(e) => {
             eprintln!("Offcut Helper: none of its ports is free ({e})");
@@ -80,7 +109,7 @@ fn main() -> ExitCode {
     let version = env!("CARGO_PKG_VERSION");
     println!("Offcut Helper {version} on 127.0.0.1:{port}");
 
-    let cfg = match config(&opts) {
+    let mut cfg = match config(&opts) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Offcut Helper: could not start its fake YouTube ({e})");
@@ -89,13 +118,6 @@ fn main() -> ExitCode {
     };
     let activity = Arc::clone(&cfg.activity);
     let engine = Arc::clone(&cfg.engine);
-    let server = std::thread::Builder::new()
-        .name("server".into())
-        .spawn(move || serve(listener, port, cfg));
-    if server.is_err() {
-        eprintln!("Offcut Helper: could not start its server");
-        return ExitCode::from(1);
-    }
 
     let quit_tray = if opts.tray {
         tray::start(format!("Offcut Helper {version} · port {port}"))
@@ -110,13 +132,43 @@ fn main() -> ExitCode {
         };
         eprintln!("Offcut Helper: tray icon {shown}");
     }
+    // Before the server starts, so the page's "update now" always finds it whole.
+    if let Some((mut settings, mode)) = update {
+        if opts.fake {
+            // The fake helper's own folder, never the user's.
+            settings.data_dir.clone_from(&engine.data_dir);
+        }
+        let updater = Updater::new(settings, Client::new(mode), Arc::clone(&activity));
+        let tools = Arc::clone(&engine);
+        updater.on_refresh(move || tools.set_versions(tools.tools.versions()));
+        let args = raw.clone();
+        updater.on_restart(move || {
+            if let Err(e) = updates::start_again(&args) {
+                eprintln!("Offcut Helper: the new version could not be started ({e})");
+            }
+            quit(quit_tray);
+        });
+        updater.start(updates::START_DELAY);
+        cfg.updater = Some(Arc::clone(&updater));
+        let _ = UPDATER.set(updater);
+    }
+    let server = std::thread::Builder::new()
+        .name("server".into())
+        .spawn(move || serve(listener, port, cfg));
+    if server.is_err() {
+        eprintln!("Offcut Helper: could not start its server");
+        return ExitCode::from(1);
+    }
     if let Ok(asks) = asks {
         watch_control(asks, Arc::clone(&activity), engine, quit_tray);
     }
     watch_idle(activity, opts.idle, quit_tray);
     match quit_tray {
         // The tray's loop ends on "Quit" or when the idle watch asks.
-        Some(_) => tray::run(),
+        Some(_) => {
+            tray::run();
+            apply_ready_update();
+        }
         // No tray: the idle watch ends the process itself.
         None => loop {
             std::thread::park();
@@ -144,6 +196,18 @@ fn config(opts: &Options) -> std::io::Result<Config> {
         cfg
     };
     cfg.fake = opts.fake;
+    if opts.fake {
+        // Contract §11: the update card can be shown; the call answers 202.
+        let state = opts.update_state.unwrap_or(UpdateState::None);
+        let named = matches!(
+            state,
+            UpdateState::Available | UpdateState::Downloading | UpdateState::Ready
+        );
+        cfg.fake_update = Some(Update {
+            state,
+            version: named.then(|| "9.9.9".to_string()),
+        });
+    }
     if let Some(o) = &opts.origin {
         cfg.origins.exact.push(o.clone());
     }
@@ -176,7 +240,30 @@ fn watch_idle(activity: Arc<Activity>, limit: Duration, tray: Option<tray::QuitH
 fn quit(tray: Option<tray::QuitHandle>) {
     match tray {
         Some(t) => t.quit(),
-        None => std::process::exit(0),
+        None => {
+            apply_ready_update();
+            std::process::exit(0)
+        }
+    }
+}
+
+/// On the way out: a new helper that is ready takes the program's place,
+/// so the next start is already the new version.
+fn apply_ready_update() {
+    if let Some(updater) = UPDATER.get() {
+        updater.apply_on_exit();
+    }
+}
+
+/// Binds one of the ports. The new copy after an update may come a moment
+/// before Windows has freed the old copy's port: it tries for a few seconds.
+fn bind_ports(ports: &[u16], after_update: bool) -> std::io::Result<(std::net::TcpListener, u16)> {
+    let until = Instant::now() + Duration::from_secs(if after_update { 5 } else { 0 });
+    loop {
+        match bind(ports) {
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(200)),
+            done => return done,
+        }
     }
 }
 

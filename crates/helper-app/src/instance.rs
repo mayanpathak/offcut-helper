@@ -60,10 +60,11 @@ fn try_claim(name: &str) -> std::io::Result<Claim> {
     Ok(Claim::First(instance))
 }
 
-/// Claims the lock, waiting up to [`WAIT_FOR_QUITTING`] for a copy that is
-/// on its way out.
-pub fn claim(name: &str) -> std::io::Result<Claim> {
-    let until = Instant::now() + WAIT_FOR_QUITTING;
+/// Claims the lock, waiting up to `wait` for a copy that is on its way out:
+/// [`WAIT_FOR_QUITTING`] as a rule; the new copy after an update waits
+/// longer for the old one.
+pub fn claim_within(name: &str, wait: Duration) -> std::io::Result<Claim> {
+    let until = Instant::now() + wait;
     loop {
         match try_claim(name)? {
             Claim::Taken if Instant::now() < until => {

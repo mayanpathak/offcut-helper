@@ -184,6 +184,53 @@ fn each_mode_fetches_only_its_own_hosts() {
     }
     assert!(loopback.target("http://127.0.0.1:5000/media/x").is_ok());
     assert!(loopback.target("http://localhost:5000/media/x").is_err());
+
+    // The updater's client: the update hosts only, never YouTube; and the
+    // YouTube client never the update hosts.
+    let updates = Client::new(Mode::Updates);
+    for url in [
+        "https://pub-f3fc62bf02b24aa59053b79f34d13f56.r2.dev/helper/v1/manifest.json",
+        "https://github.com/yt-dlp/yt-dlp/releases/latest",
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1?x=1",
+        "https://objects.githubusercontent.com/x",
+    ] {
+        assert!(updates.target(url).is_ok(), "{url}");
+        assert_eq!(
+            internet.target(url).err(),
+            Some(NetError::NotAllowed),
+            "{url}"
+        );
+        assert_eq!(
+            loopback.target(url).err(),
+            Some(NetError::NotAllowed),
+            "{url}"
+        );
+    }
+    for url in [
+        "http://github.com/yt-dlp/yt-dlp/releases/latest",
+        "https://gist.github.com/x",
+        "https://raw.githubusercontent.com/x",
+        "https://github.com.evil.example/x",
+        "https://pub-00000000000000000000000000000000.r2.dev/helper/v1/manifest.json",
+        "https://www.youtube.com/watch?v=x",
+        "https://127.0.0.1/x",
+    ] {
+        assert_eq!(
+            updates.target(url).err(),
+            Some(NetError::NotAllowed),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn a_redirect_can_be_read_without_being_followed() {
+    let port = server(scripted);
+    let c = client();
+    let to = c.redirect_of(&format!("http://127.0.0.1:{port}/moved"));
+    assert_eq!(to, Ok(Some(format!("http://127.0.0.1:{port}/hello"))));
+    let none = c.redirect_of(&format!("http://127.0.0.1:{port}/hello"));
+    assert_eq!(none, Ok(None));
 }
 
 #[test]

@@ -16,13 +16,17 @@ pub mod idle;
 pub mod job;
 pub mod join;
 pub mod link;
+pub mod manifest;
 pub mod mp4;
 pub mod net;
 pub mod part;
+pub mod pgp;
 pub mod probe;
 pub mod refusal;
 pub mod sys;
 pub mod tools;
+pub mod update;
+mod update_files;
 pub mod worker;
 pub mod ytdlp;
 

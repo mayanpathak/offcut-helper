@@ -5,6 +5,7 @@ members = [
     "crates/helper-server",
     "crates/helper-app",
     "crates/fake-ytdlp",
+    "crates/release-tool",
 ]
 # The H1b trial program is its own small workspace and stays out of this one.
 exclude = ["trials"]
@@ -19,6 +20,10 @@ license = "LicenseRef-Proprietary"
 helper-core = { path = "crates/helper-core" }
 helper-server = { path = "crates/helper-server" }
 fake-ytdlp = { path = "crates/fake-ytdlp" }
+# Signature checks for updates (H14): the founder's manifest (ed25519) and,
+# with Windows' own RSA, yt-dlp's release signature (SHA-512).
+ed25519-dalek = { version = "3.0.0", default-features = false }
+sha2 = { version = "0.11.1", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 windows-sys = { version = "0.61.2", features = [
