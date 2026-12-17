@@ -66,6 +66,56 @@ const CAPTIONS_LIMIT: usize = 64 * 1024 * 1024;
 /// The largest still sheet read (H1: 26 to 42 KB).
 const SHEET_LIMIT: usize = 4 * 1024 * 1024;
 
+/// yt-dlp runs allowed at once: a page asking for many probes waits rather
+/// than starting dozens of programs (H11).
+pub const DETAILS_AT_ONCE: usize = 3;
+
+/// A counting gate: [`Slots::take`] waits for a free slot and holds it
+/// until the returned guard is dropped.
+#[derive(Debug)]
+pub struct Slots {
+    free: Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+
+impl Slots {
+    pub fn new(n: usize) -> Self {
+        Self {
+            free: Mutex::new(n),
+            freed: std::sync::Condvar::new(),
+        }
+    }
+
+    pub fn take(&self) -> Slot<'_> {
+        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        while *free == 0 {
+            free = self
+                .freed
+                .wait(free)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *free -= 1;
+        Slot { slots: self }
+    }
+}
+
+/// A held slot; dropping it frees it.
+#[derive(Debug)]
+pub struct Slot<'a> {
+    slots: &'a Slots,
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self
+            .slots
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
+        self.slots.freed.notify_one();
+    }
+}
+
 #[derive(Debug)]
 pub struct Engine {
     pub source: Source,
@@ -80,6 +130,8 @@ pub struct Engine {
     pub timing: Timing,
     pub activity: Arc<Activity>,
     versions: Mutex<hello::Tools>,
+    /// At most [`DETAILS_AT_ONCE`] yt-dlp runs at a time (H11).
+    details_slots: Slots,
     /// `--fake --free-bytes` and tests set the disk's free bytes.
     free_override: Mutex<Option<u64>>,
 }
@@ -105,6 +157,7 @@ impl Engine {
             activity,
             versions: Mutex::new(hello::Tools::default()),
             free_override: Mutex::new(None),
+            details_slots: Slots::new(DETAILS_AT_ONCE),
         }
     }
 
@@ -157,7 +210,14 @@ impl Engine {
         if let Some(p) = self.probes.live_for_video(&video_id) {
             return Ok(p);
         }
-        let json = self.source.details(&video_id, self.timing.retry_pause)?;
+        let json = {
+            let _slot = self.details_slots.take();
+            // Another call may have probed the same video while this one waited.
+            if let Some(p) = self.probes.live_for_video(&video_id) {
+                return Ok(p);
+            }
+            self.source.details(&video_id, self.timing.retry_pause)?
+        };
         let details = details::parse(&json)?;
         if details.id != video_id {
             return Err(ErrorCode::ExtractFailed);
@@ -351,7 +411,31 @@ pub fn image_type(content_type: Option<&str>, url: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    #[test]
+    fn no_more_than_the_slots_run_at_once() {
+        let slots = Arc::new(Slots::new(DETAILS_AT_ONCE));
+        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let workers: Vec<_> = (0..10)
+            .map(|_| {
+                let (slots, now, most) = (Arc::clone(&slots), Arc::clone(&now), Arc::clone(&most));
+                std::thread::spawn(move || {
+                    let _slot = slots.take();
+                    let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(n, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(30));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        for w in workers {
+            let _ = w.join();
+        }
+        assert_eq!(most.load(Ordering::SeqCst), DETAILS_AT_ONCE);
+    }
 
     #[test]
     fn image_types() {

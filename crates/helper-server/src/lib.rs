@@ -12,7 +12,7 @@ pub mod jobs;
 pub mod routes;
 
 use std::io::Write;
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -86,11 +86,12 @@ impl Config {
     }
 }
 
-/// Binds the first free port of `ports` on 127.0.0.1 (contract §1).
+/// Binds the first free port of `ports` on 127.0.0.1 (contract §1), so
+/// that no other program can bind it too (H11: `SO_EXCLUSIVEADDRUSE`).
 pub fn bind(ports: &[u16]) -> std::io::Result<(TcpListener, u16)> {
     let mut last = std::io::Error::new(std::io::ErrorKind::AddrInUse, "no port given");
     for port in ports {
-        match TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, *port))) {
+        match helper_core::sys::listen_exclusive(*port) {
             Ok(listener) => {
                 let actual = listener.local_addr()?.port();
                 return Ok((listener, actual));

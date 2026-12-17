@@ -197,6 +197,8 @@ impl Response {
         for (k, v) in &self.headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
+        // No answer is ever to be read as another type than it says (H11).
+        head.push_str("X-Content-Type-Options: nosniff\r\n");
         if self.stream.is_none() {
             head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
         }

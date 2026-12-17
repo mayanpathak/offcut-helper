@@ -282,10 +282,8 @@ impl Client {
             WINHTTP_DISABLE_COOKIES,
         );
         let mut lines = String::new();
-        for (k, v) in headers {
-            if !k.eq_ignore_ascii_case("range") && !k.eq_ignore_ascii_case("cookie") {
-                lines.push_str(&format!("{k}: {v}\r\n"));
-            }
+        for (k, v) in headers.iter().filter(|(k, v)| sendable(k, v)) {
+            lines.push_str(&format!("{k}: {v}\r\n"));
         }
         if let Some((from, to)) = range {
             let to = to.map(|t| t.to_string()).unwrap_or_default();
@@ -398,6 +396,24 @@ impl Read for Response {
         }
         Ok(got as usize)
     }
+}
+
+/// Whether a header from the details may go out: a plain name and a value
+/// on one line, and never one the helper sets or one that identifies the
+/// user (contract §9: no cookies, no sign-in).
+pub fn sendable(name: &str, value: &str) -> bool {
+    const NEVER: [&str; 6] = [
+        "range",
+        "cookie",
+        "host",
+        "authorization",
+        "proxy-authorization",
+        "content-length",
+    ];
+    !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !value.contains(['\r', '\n', '\0'])
+        && !NEVER.iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
 /// The total of `bytes a-b/total`; `None` for `*` or anything else.

@@ -1,11 +1,17 @@
 //! The Windows calls the helper needs: random bytes, free disk space,
-//! SHA-256, and keeping the computer awake while a job downloads. With `net.rs`, the only `unsafe` code in `helper-core`.
+//! SHA-256, keeping the computer awake while a job downloads, and a
+//! listening socket no other program can share. With `net.rs`, the only `unsafe` code in `helper-core`.
 #![allow(unsafe_code)]
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, IN_ADDR, IN_ADDR_0, INVALID_SOCKET, IPPROTO_TCP, SO_EXCLUSIVEADDRUSE, SOCK_STREAM,
+    SOCKADDR_IN, SOCKET, SOCKET_ERROR, SOL_SOCKET, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
+    WSADATA, WSAGetLastError, WSASocketW, WSAStartup, bind, closesocket, listen, setsockopt,
+};
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
     BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptGenRandom, BCryptHashData,
@@ -71,6 +77,90 @@ pub fn profile_dir() -> std::path::PathBuf {
         .or_else(|| std::env::var_os("LOCALAPPDATA"))
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
+}
+
+fn wsa_error() -> std::io::Error {
+    // SAFETY: reads the calling thread's last WinSock error; no arguments.
+    std::io::Error::from_raw_os_error(unsafe { WSAGetLastError() })
+}
+
+/// WinSock started once for the process (std does the same for its own sockets).
+fn winsock() -> std::io::Result<()> {
+    static STARTED: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    let code = *STARTED.get_or_init(|| {
+        // SAFETY: `data` is a live, writable WSADATA; 2.2 is the version std asks for.
+        let mut data: WSADATA = unsafe { std::mem::zeroed() };
+        unsafe { WSAStartup(0x0202, &mut data) }
+    });
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(code))
+    }
+}
+
+/// A listening socket on 127.0.0.1:`port` (0: any free port) that no other
+/// program can bind as well (`SO_EXCLUSIVEADDRUSE`, H11) and that the
+/// tools the helper starts do not inherit.
+pub fn listen_exclusive(port: u16) -> std::io::Result<std::net::TcpListener> {
+    use std::os::windows::io::FromRawSocket;
+    winsock()?;
+    let flags = WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT;
+    // SAFETY: plain arguments; no protocol info.
+    let s: SOCKET = unsafe {
+        WSASocketW(
+            i32::from(AF_INET),
+            SOCK_STREAM,
+            IPPROTO_TCP,
+            std::ptr::null(),
+            0,
+            flags,
+        )
+    };
+    if s == INVALID_SOCKET {
+        return Err(wsa_error());
+    }
+    let fail = |s: SOCKET| {
+        let e = wsa_error();
+        // SAFETY: `s` is a live socket of ours, closed once.
+        unsafe { closesocket(s) };
+        Err(e)
+    };
+    let one: i32 = 1;
+    // SAFETY: live socket; the option value is one i32 of the stated length.
+    let set = unsafe {
+        setsockopt(
+            s,
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            (&one as *const i32).cast(),
+            4,
+        )
+    };
+    if set == SOCKET_ERROR {
+        return fail(s);
+    }
+    let addr = SOCKADDR_IN {
+        sin_family: AF_INET,
+        sin_port: port.to_be(),
+        sin_addr: IN_ADDR {
+            S_un: IN_ADDR_0 {
+                S_addr: u32::from(std::net::Ipv4Addr::LOCALHOST).to_be(),
+            },
+        },
+        sin_zero: [0; 8],
+    };
+    let size = std::mem::size_of::<SOCKADDR_IN>() as i32;
+    // SAFETY: live socket; `addr` is a SOCKADDR_IN of `size` bytes.
+    if unsafe { bind(s, (&addr as *const SOCKADDR_IN).cast(), size) } == SOCKET_ERROR {
+        return fail(s);
+    }
+    // SAFETY: live, bound socket.
+    if unsafe { listen(s, 128) } == SOCKET_ERROR {
+        return fail(s);
+    }
+    // SAFETY: `s` is a live listening socket that nothing else owns.
+    Ok(unsafe { std::net::TcpListener::from_raw_socket(s as u64) })
 }
 
 /// Keeps Windows from sleeping when idle while it lives, on the thread that
@@ -198,6 +288,64 @@ mod tests {
     fn free_bytes_of_the_profile_disk_is_real() {
         let free = free_bytes(&profile_dir()).unwrap_or(0);
         assert!(free > 0);
+    }
+
+    /// Whether another socket, asking to share (`SO_REUSEADDR`), can bind.
+    fn shared_bind_works(port: u16) -> bool {
+        use windows_sys::Win32::Networking::WinSock::SO_REUSEADDR;
+        let s = unsafe {
+            WSASocketW(
+                i32::from(AF_INET),
+                SOCK_STREAM,
+                IPPROTO_TCP,
+                std::ptr::null(),
+                0,
+                0,
+            )
+        };
+        assert_ne!(s, INVALID_SOCKET);
+        let one: i32 = 1;
+        unsafe { setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (&one as *const i32).cast(), 4) };
+        let addr = SOCKADDR_IN {
+            sin_family: AF_INET,
+            sin_port: port.to_be(),
+            sin_addr: IN_ADDR {
+                S_un: IN_ADDR_0 {
+                    S_addr: u32::from(std::net::Ipv4Addr::LOCALHOST).to_be(),
+                },
+            },
+            sin_zero: [0; 8],
+        };
+        let size = std::mem::size_of::<SOCKADDR_IN>() as i32;
+        let ok = unsafe { bind(s, (&addr as *const SOCKADDR_IN).cast(), size) } != SOCKET_ERROR;
+        unsafe { closesocket(s) };
+        ok
+    }
+
+    #[test]
+    fn the_listening_socket_cannot_be_shared_or_taken() {
+        let l = listen_exclusive(0).unwrap_or_else(|e| panic!("{e}"));
+        let port = l.local_addr().map(|a| a.port()).unwrap_or(0);
+        assert_ne!(port, 0);
+        assert_eq!(
+            l.local_addr().map(|a| a.ip().is_loopback()).ok(),
+            Some(true)
+        );
+        // Another program asking to share the port is refused, and so is a plain bind.
+        assert!(!shared_bind_works(port));
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err());
+        assert!(listen_exclusive(port).is_err());
+        // It still serves: a connection is accepted.
+        let c = std::net::TcpStream::connect(("127.0.0.1", port));
+        assert!(c.is_ok());
+        // The helper's side closes first (Connection: close), as it does.
+        let served = l.accept();
+        assert!(served.is_ok());
+        drop(served);
+        drop(c);
+        drop(l);
+        // Once closed, the port is free again for the helper.
+        assert!(listen_exclusive(port).is_ok());
     }
 
     #[test]

@@ -187,6 +187,24 @@ fn each_mode_fetches_only_its_own_hosts() {
 }
 
 #[test]
+fn only_plain_harmless_headers_go_out() {
+    assert!(sendable("User-Agent", "Mozilla/5.0"));
+    assert!(sendable("Sec-Fetch-Mode", "navigate"));
+    for (k, v) in [
+        ("Cookie", "a=b"),
+        ("cookie", "a=b"),
+        ("Authorization", "Bearer x"),
+        ("Host", "evil"),
+        ("Range", "bytes=0-"),
+        ("X-A", "one\r\nX-B: two"),
+        ("Bad Name", "x"),
+        ("", "x"),
+    ] {
+        assert!(!sendable(k, v), "{k}");
+    }
+}
+
+#[test]
 fn a_content_range_gives_its_total() {
     assert_eq!(range_total("bytes 0-9/1183500286"), Some(1_183_500_286));
     assert_eq!(range_total("bytes */200"), Some(200));
