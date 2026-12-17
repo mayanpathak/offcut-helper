@@ -25,6 +25,8 @@ function card(kind) {
   const [title, text] = cards[kind];
   $("card-title").textContent = title;
   $("card-text").textContent = text;
+  // Only the install card asks: a blocked setup looks like "not installed" to the page.
+  show("blocked-ask", kind === "not_running");
   show("card");
   log(`card: ${kind}`);
 }
@@ -241,6 +243,7 @@ async function go() {
 
 $("find").onclick = () => findHelper().catch(fail);
 $("launch").onclick = () => startByLink().catch(fail);
+$("blocked").onclick = () => card("blocked");
 $("go").onclick = () => go();
 $("cancel").onclick = async () => {
   if (running && helper) { await helper.cancel(running).catch(fail); log("cancel: asked"); }

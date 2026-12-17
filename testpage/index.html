@@ -41,6 +41,9 @@
 <section id="card" class="card" hidden data-testid="card">
   <h2 id="card-title"></h2>
   <div id="card-text"></div>
+  <!-- D-19: the page cannot see Smart App Control; only the user can say what Windows showed. -->
+  <p id="blocked-ask" hidden>Did Windows say "Smart App Control blocked an app that may be unsafe"?
+    <button id="blocked" data-testid="blocked">Yes, Windows blocked it</button></p>
 </section>
 
 <section id="ask">

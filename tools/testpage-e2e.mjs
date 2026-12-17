@@ -193,6 +193,14 @@ await check("no helper: the install card", async () => {
   expect(title === "Install Offcut Helper", title);
 });
 
+await check("the user says Windows blocked it: the 'drop the file instead' card (D-19)", async () => {
+  await page.getByTestId("blocked").click();
+  const title = await page.locator("#card-title").textContent();
+  const text = await page.locator("#card-text").textContent();
+  expect(title === "Windows blocks this app" && /Drop the video file/.test(text), `${title}: ${text}`);
+  expect(await page.locator("#blocked-ask").isHidden(), "the question is gone once answered");
+});
+
 await browser.close();
 web.child.kill();
 helper.child.kill();
