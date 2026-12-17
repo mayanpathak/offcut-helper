@@ -231,7 +231,7 @@ fn config(opts: &Options) -> std::io::Result<Config> {
         Config::with_engine(engine, activity)
     } else {
         let cfg = Config::for_this_build();
-        // yt-dlp takes about 4 s to start (H1): read the versions off the start path.
+        // yt-dlp takes about 4 s to start (H1), 36 s on a slow PC (H17): read the versions off the start path.
         let engine = Arc::clone(&cfg.engine);
         let _ = std::thread::Builder::new()
             .name("versions".into())

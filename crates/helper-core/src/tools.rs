@@ -13,6 +13,14 @@ use std::time::Duration;
 use crate::hello;
 use crate::ytdlp::{CREATE_NO_WINDOW, Ran, run_with_timeout};
 
+/// How long a tool may take to print its version. yt-dlp unpacks itself at
+/// every start: about 4 s on the founder's PC (H1), but 36 s on a fresh,
+/// slow Windows 11 (H17), where the 20 s this once was called it "missing"
+/// and the helper could not work. A tool gets as long as a video's details do.
+pub const VERSION_TIMEOUT: Duration = crate::ytdlp::DETAILS_TIMEOUT;
+// Checked when the program is built: never again below what a slow PC needs.
+const _: () = assert!(VERSION_TIMEOUT.as_secs() >= 60);
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tools {
     pub ytdlp: Option<PathBuf>,
@@ -71,7 +79,8 @@ fn on_path(file: &str) -> Option<PathBuf> {
 }
 
 /// Runs `exe` with `flag` and reads the version it prints; `None` when it
-/// does not start, does not answer in 20 s, or prints no version.
+/// does not start, does not answer within [`VERSION_TIMEOUT`], or prints no
+/// version.
 pub fn version(exe: &Path, flag: &str) -> Option<String> {
     let mut cmd = Command::new(exe);
     cmd.arg(flag)
@@ -79,7 +88,7 @@ pub fn version(exe: &Path, flag: &str) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW);
-    match run_with_timeout(cmd, Duration::from_secs(20)).ok()? {
+    match run_with_timeout(cmd, VERSION_TIMEOUT).ok()? {
         Ran::Done {
             ok: true, stdout, ..
         } => parse_version(&String::from_utf8_lossy(&stdout)),

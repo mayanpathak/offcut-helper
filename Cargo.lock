@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "fake-ytdlp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "helper-core",
  "serde_json",
@@ -108,7 +108,7 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "helper-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ed25519-dalek",
  "helper-core",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "helper-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ed25519-dalek",
  "fake-ytdlp",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "helper-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ed25519-dalek",
  "fake-ytdlp",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "release-tool"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ed25519-dalek",
  "helper-core",
