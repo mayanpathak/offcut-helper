@@ -151,3 +151,110 @@ fn a_part_joins_into_a_file_that_starts_at_zero_with_its_sound() {
     assert!(!d.join("v0.mp4").exists() && !d.join("a0.m4a").exists());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Serves `body` on 127.0.0.1 with single byte ranges, one request a
+/// connection, after refusing the first `refuse` requests with `403`;
+/// counts the requests.
+fn range_server(body: Vec<u8>, refuse: u32) -> (u16, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let hits = std::sync::Arc::new(AtomicU32::new(0));
+    let counted = std::sync::Arc::clone(&hits);
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut head = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => head.extend_from_slice(&buf[..n]),
+                }
+            }
+            if counted.fetch_add(1, Ordering::SeqCst) < refuse {
+                let _ = s.write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
+            }
+            let text = String::from_utf8_lossy(&head).to_lowercase();
+            let last = body.len() as u64 - 1;
+            let (a, b) = text
+                .lines()
+                .find_map(|l| l.strip_prefix("range: bytes="))
+                .and_then(|r| r.trim().split_once('-'))
+                .map(|(a, b)| {
+                    let a = a.parse().unwrap_or(0);
+                    (a, b.parse().unwrap_or(last).min(last))
+                })
+                .unwrap_or((0, last));
+            let part = &body[a as usize..=b as usize];
+            let _ = write!(
+                s,
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len(),
+                part.len()
+            );
+            let _ = s.write_all(part);
+            let _ = s.flush();
+        }
+    });
+    (port, hits)
+}
+
+#[test]
+fn an_index_past_the_first_64_kb_is_found_by_a_second_read() {
+    // YouTube's index sits inside the first 2 MB (H1 §4), not always in the
+    // first 64 KB: a 200 KB `free` box before it pushes it past.
+    let whole = fake("FAKEok00002", "137");
+    let IndexAt::Found { at, .. } = mp4::find_index(&whole[..4096]) else {
+        panic!("no index");
+    };
+    let pad = 200_000u32;
+    let mut far = whole[..at as usize].to_vec();
+    far.extend_from_slice(&pad.to_be_bytes());
+    far.extend_from_slice(b"free");
+    far.resize(far.len() + pad as usize - 8, 0);
+    far.extend_from_slice(&whole[at as usize..]);
+    let expected = index_of(&whole).frags.len();
+    let (port, hits) = range_server(far, 0);
+    let net = Client::new(Mode::Loopback);
+    let url = format!("http://127.0.0.1:{port}/media");
+    let got = read_index(&net, src(&url)).ok().flatten();
+    assert_eq!(got.as_ref().map(|ix| ix.frags.len()), Some(expected));
+    let first = got.and_then(|ix| ix.frags.first().copied());
+    assert_eq!(
+        first.map(|f| f.offset),
+        index_of(&whole)
+            .frags
+            .first()
+            .map(|f| f.offset + u64::from(pad))
+    );
+    // The first 64 KB, then the first 2 MB.
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_fresh_link_refused_at_first_is_read_again_after_a_pause() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    let whole = fake("FAKEok00002", "137");
+    let expected = index_of(&whole);
+    let pauses = [Duration::from_millis(5), Duration::from_millis(10)];
+    let net = Client::new(Mode::Loopback);
+    // Refused once, then served: found after one pause.
+    let (port, hits) = range_server(whole.clone(), 1);
+    let url = format!("http://127.0.0.1:{port}/media");
+    let got = read_index_patiently(&net, src(&url), &pauses)
+        .ok()
+        .flatten();
+    assert_eq!(got, Some(expected));
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    // Refused every time: three tries, then the refusal.
+    let (port, hits) = range_server(whole, u32::MAX);
+    let url = format!("http://127.0.0.1:{port}/media");
+    let got = read_index_patiently(&net, src(&url), &pauses);
+    assert!(matches!(got, Err(FetchError::Status(403))), "{got:?}");
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+}

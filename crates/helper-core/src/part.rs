@@ -11,6 +11,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use crate::ErrorCode;
 use crate::engine::Engine;
@@ -53,6 +54,25 @@ pub fn read_index(net: &Client, src: Source<'_>) -> Result<Option<Index>, FetchE
     };
     head.truncate(start);
     Ok(Some(Index { init: head, frags }))
+}
+
+/// [`read_index`], waiting `pauses[n]` and trying again after each `403`:
+/// a link used the moment yt-dlp hands it over is sometimes refused, and the
+/// same link works a second later (measured in Phase 2's real run).
+pub fn read_index_patiently(
+    net: &Client,
+    src: Source<'_>,
+    pauses: &[Duration],
+) -> Result<Option<Index>, FetchError> {
+    let mut got = read_index(net, src);
+    for pause in pauses {
+        if !matches!(got, Err(FetchError::Status(403))) {
+            break;
+        }
+        std::thread::sleep(*pause);
+        got = read_index(net, src);
+    }
+    got
 }
 
 /// Where a cut lies in a stream: its bytes `[from, to)` and its times.

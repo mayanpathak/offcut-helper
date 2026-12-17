@@ -35,6 +35,7 @@ pub fn engine(
     engine.timing = Timing {
         retry_pause: Duration::from_millis(200),
         resume_pause: Duration::from_millis(200),
+        index_pause: Duration::from_millis(20),
         ..Timing::default()
     };
     engine.joiner = Joiner::StandIn(fake_ytdlp::media::joined_stand_in);

@@ -244,6 +244,8 @@ fn run(engine: &Engine, job: &Job, video_id: &str) {
             p.files = files;
         }),
         Err(refused) => {
+            // The folder goes first: a page told `failed` finds nothing left.
+            let _ = std::fs::remove_dir_all(&job.dir);
             job.update(|p| {
                 p.state = State::Failed;
                 p.phase = None;
@@ -251,7 +253,6 @@ fn run(engine: &Engine, job: &Job, video_id: &str) {
                 p.eta_ms = None;
                 p.error = Some(refused);
             });
-            let _ = std::fs::remove_dir_all(&job.dir);
         }
     }
     if job.is_cancelled() {

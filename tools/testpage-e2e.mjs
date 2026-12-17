@@ -1,14 +1,17 @@
-// Drives the test page in the installed Chrome against a helper (by default
-// the mock, tools/mock-helper.py) and checks the whole flow of plan D-25.
+// Drives the test page in the installed Chrome against the real helper and
+// checks the whole flow of plan D-25.
 //
 // Needs playwright-core, which is not a dependency of this project: point
 // PLAYWRIGHT_CORE at an installed copy (default: Offcut's). Uses the
-// installed Chrome with a throwaway profile. No YouTube call is made.
+// installed Chrome with a throwaway profile.
 //
 // Run: node tools/testpage-e2e.mjs
-// With REAL_HELPER=<path to a debug offcut-helper.exe>, the page is checked
-// against the real helper instead: it is found, and each call the helper
-// does not build yet answers with the contract's own error.
+//   HELPER=<a debug offcut-helper.exe> (default: the kit's debug build).
+//   The helper runs with --fake (contract §11): the fake yt-dlp and the fake
+//   YouTube inside it, the scripted FAKE IDs of contract §10. No YouTube call.
+// With REAL_LINK=<a YouTube link>, the helper runs for real instead (its
+// tools from OFFCUT_HELPER_YTDLP, _DENO, _FFMPEG or the PATH) and one part
+// of that video goes through the page. The link is never printed.
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -24,23 +27,32 @@ if (!existsSync(core)) {
   console.error(`playwright-core not found at ${core}; set PLAYWRIGHT_CORE`);
   process.exit(2);
 }
+const exe = process.env.HELPER
+  || "C:/Users/Mayan/offcut-helper-kit/target/debug/offcut-helper.exe";
+if (!existsSync(exe)) {
+  console.error(`helper not found at ${exe}; build it or set HELPER`);
+  process.exit(2);
+}
 const { chromium } = createRequire(import.meta.url)(core);
 const python = process.env.PYTHON || "python";
 const PAGE_PORT = 5599;
+const realLink = process.env.REAL_LINK;
 
-function start(cmd, args, readyText) {
+function start(cmd, args, readyText, keep) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
+    let ready = false;
     const timer = setTimeout(() => reject(new Error(`${cmd} did not start: ${out}`)), 60000);
     const onData = (d) => {
       out += d.toString();
-      const m = out.match(readyText);
-      if (m) { clearTimeout(timer); resolve({ child, match: m }); }
+      if (keep) keep.text = out;
+      const m = !ready && out.match(readyText);
+      if (m) { ready = true; clearTimeout(timer); resolve({ child, match: m }); }
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("exit", (code) => reject(new Error(`${cmd} exited ${code}: ${out}`)));
+    child.on("exit", (code) => { if (!ready) reject(new Error(`${cmd} exited ${code}: ${out}`)); });
   });
 }
 
@@ -56,10 +68,9 @@ async function check(name, fn) {
 }
 function expect(cond, what) { if (!cond) throw new Error(what); }
 
-const real = process.env.REAL_HELPER;
-const mock = real
-  ? await start(real, [], /on 127\.0\.0\.1:(\d+)/)
-  : await start(python, ["-I", "-u", "tools/mock-helper.py"], /mock helper on 127\.0\.0\.1:(\d+)/);
+const helperOut = { text: "" };
+const helperArgs = realLink ? ["--no-tray"] : ["--fake", "--no-tray"];
+const helper = await start(exe, helperArgs, /on 127\.0\.0\.1:(\d+)/, helperOut);
 const web = await start(python, ["-I", "-u", "-m", "http.server", String(PAGE_PORT), "--bind", "127.0.0.1", "--directory", "testpage"], /Serving HTTP/);
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const context = await browser.newContext();
@@ -79,88 +90,102 @@ async function ask(link, opts = {}) {
   await page.getByTestId("go").click();
 }
 const visible = (id) => page.getByTestId(id).isVisible();
+const playable = () => page.locator("#player").evaluate((v) => new Promise((r) => {
+  if (v.readyState >= 1) r(v.duration); else { v.onloadedmetadata = () => r(v.duration); v.onerror = () => r(-1); }
+}));
+async function handedAndPlays([lo, hi], within) {
+  await page.getByTestId("handed").waitFor({ timeout: within });
+  const size = Number(await page.getByTestId("file-meta").getAttribute("data-size"));
+  expect(size > 50000, `size ${size}`);
+  const duration = await playable();
+  expect(duration >= lo && duration <= hi, `duration ${duration}`);
+  const log = await page.getByTestId("log").textContent();
+  expect(log.includes("the helper's copy is deleted"), "received not sent");
+}
 
 await check("finds the helper on its port", async () => {
   await fresh();
   const text = await page.getByTestId("helper-status").textContent();
-  expect(text.includes(`port ${mock.match[1]}`), text);
+  expect(text.includes(`port ${helper.match[1]}`), text);
 });
 
-if (real) {
-  await check("the real helper: a link gets the contract's not_supported until H6", async () => {
+if (realLink) {
+  await check("a real link: details, captions and stills, then a 30-second part plays", async () => {
     await fresh();
-    await ask("https://youtu.be/dQw4w9WgXcQ");
-    await page.getByTestId("error").waitFor({ timeout: 10000 });
-    const got = await page.getByTestId("error").getAttribute("data-code");
-    expect(got === "not_supported", `code ${got}`);
+    await ask(realLink, { height: "720", limit: "150", from: "1:00", to: "1:30" });
+    await page.getByTestId("details").waitFor({ timeout: 60000 });
+    // Cut on fragment edges (about 5.4 s each): at most one more at each end.
+    await handedAndPlays([29.5, 41.5], 300000);
+    // Captions and stills load beside the download and may finish after it.
+    for (const id of ["captions", "moments"]) {
+      const shown = await page.getByTestId(id).waitFor({ timeout: 30000 }).then(() => true, () => false);
+      const notes = (await page.getByTestId("log").textContent()).split("\n")
+        .filter((l) => /(captions|stills):/.test(l)).join("; ");
+      expect(shown, `${id} not shown (${notes})`);
+    }
+    const tiles = await page.locator("#stills canvas").count();
+    expect(tiles > 0, `${tiles} stills`);
   });
 }
 
-if (!real) await check("a link: details, captions and stills, then the file reaches onFile and plays", async () => {
-  await fresh();
-  await ask("https://youtu.be/dQw4w9WgXcQ?t=42", { height: "720" });
-  await page.getByTestId("handed").waitFor({ timeout: 20000 });
-  for (const id of ["details", "captions", "moments", "download"]) expect(await visible(id), `${id} not shown`);
-  const tiles = await page.locator("#stills canvas").count();
-  expect(tiles === 6, `${tiles} stills`);
-  const size = Number(await page.getByTestId("file-meta").getAttribute("data-size"));
-  expect(size > 100000, `size ${size}`);
-  const duration = await page.locator("#player").evaluate((v) => new Promise((r) => {
-    if (v.readyState >= 1) r(v.duration); else v.onloadedmetadata = () => r(v.duration);
-  }));
-  expect(Math.abs(duration - 20) < 0.5, `duration ${duration}`);
-  const log = await page.getByTestId("log").textContent();
-  expect(log.includes("the helper's copy is deleted"), "received not sent");
-});
-
-if (!real) for (const [name, link, opts, code] of [
-  ["a private video shows its code", "https://www.youtube.com/watch?v=FAKEprivat1", {}, "private"],
-  ["text that is not a link is refused", "hello there", {}, "link_not_supported"],
-  ["too long without a part asks for a part", "https://youtu.be/abcdefghijk", { limit: "0.1" }, "too_long_pick_part"],
-]) {
-  await check(name, async () => {
+if (!realLink) {
+  await check("a link: details, captions and stills, then the file reaches onFile and plays", async () => {
     await fresh();
-    await ask(link, opts);
-    await page.getByTestId("error").waitFor({ timeout: 10000 });
-    const got = await page.getByTestId("error").getAttribute("data-code");
-    expect(got === code, `code ${got}`);
+    await ask("https://youtu.be/FAKEok00001?t=42", { height: "720" });
+    await handedAndPlays([9.5, 10.5], 20000);
+    for (const id of ["details", "captions", "moments", "download"]) expect(await visible(id), `${id} not shown`);
+    const tiles = await page.locator("#stills canvas").count();
+    expect(tiles === 6, `${tiles} stills`);
+  });
+
+  for (const [name, link, opts, code] of [
+    ["a private video shows its code", "https://www.youtube.com/watch?v=FAKEprivat1", {}, "private"],
+    ["text that is not a link is refused", "hello there", {}, "link_not_supported"],
+    ["too long without a part asks for a part", "https://youtu.be/FAKEok00001", { limit: "0.1" }, "too_long_pick_part"],
+  ]) {
+    await check(name, async () => {
+      await fresh();
+      await ask(link, opts);
+      await page.getByTestId("error").waitFor({ timeout: 10000 });
+      const got = await page.getByTestId("error").getAttribute("data-code");
+      expect(got === code, `code ${got}`);
+    });
+  }
+
+  await check("a chosen part goes through", async () => {
+    await fresh();
+    await ask("https://youtu.be/FAKEok00001", { limit: "0.1", from: "0:00", to: "0:05" });
+    await handedAndPlays([9.5, 10.5], 20000);
+  });
+
+  await check("no captions and no stills: the video still arrives", async () => {
+    await fresh();
+    await ask("https://www.youtube.com/watch?v=FAKEnocaps1");
+    await page.getByTestId("handed").waitFor({ timeout: 20000 });
+    expect(!(await visible("captions")) && !(await visible("moments")), "captions or stills shown");
+  });
+
+  await check("cancel stops the download", async () => {
+    await fresh();
+    await ask("https://www.youtube.com/watch?v=FAKEslow001");
+    await page.getByTestId("download").waitFor({ timeout: 10000 });
+    await page.locator("#cancel").click();
+    await page.getByTestId("log").filter({ hasText: "job: cancelled" }).waitFor({ timeout: 10000 });
+    expect(!(await visible("handed")), "file handed after cancel");
+  });
+
+  await check("a reload during a download picks the job up again", async () => {
+    await fresh();
+    await ask("https://www.youtube.com/watch?v=FAKEslow001");
+    await page.getByTestId("download").waitFor({ timeout: 10000 });
+    await page.reload();
+    await page.getByTestId("log").filter({ hasText: "reattach: job" }).waitFor({ timeout: 10000 });
+    await page.getByTestId("handed").waitFor({ timeout: 120000 });
   });
 }
-
-if (!real) await check("a chosen part goes through", async () => {
-  await fresh();
-  await ask("https://youtu.be/abcdefghijk", { limit: "0.1", from: "0:00", to: "0:05" });
-  await page.getByTestId("handed").waitFor({ timeout: 20000 });
-});
-
-if (!real) await check("no captions and no stills: the video still arrives", async () => {
-  await fresh();
-  await ask("https://www.youtube.com/watch?v=FAKEnocaps1");
-  await page.getByTestId("handed").waitFor({ timeout: 20000 });
-  expect(!(await visible("captions")) && !(await visible("moments")), "captions or stills shown");
-});
-
-if (!real) await check("cancel stops the download", async () => {
-  await fresh();
-  await ask("https://www.youtube.com/watch?v=FAKEslow001");
-  await page.getByTestId("download").waitFor({ timeout: 10000 });
-  await page.locator("#cancel").click();
-  await page.getByTestId("log").filter({ hasText: "job: cancelled" }).waitFor({ timeout: 10000 });
-  expect(!(await visible("handed")), "file handed after cancel");
-});
-
-if (!real) await check("a reload during a download picks the job up again", async () => {
-  await page.waitForTimeout(2500);
-  await fresh();
-  await ask("https://www.youtube.com/watch?v=FAKEslow001");
-  await page.getByTestId("download").waitFor({ timeout: 10000 });
-  await page.reload();
-  await page.getByTestId("log").filter({ hasText: "reattach: job" }).waitFor({ timeout: 10000 });
-  await page.getByTestId("handed").waitFor({ timeout: 30000 });
-});
 
 await check("no helper: the install card", async () => {
-  mock.child.kill();
+  helper.child.kill();
   await page.waitForTimeout(500);
   await page.goto(base);
   await page.getByTestId("card").waitFor({ timeout: 15000 });
@@ -170,8 +195,9 @@ await check("no helper: the install card", async () => {
 
 await browser.close();
 web.child.kill();
-mock.child.kill();
+helper.child.kill();
 for (const r of results) console.log(r);
 const failed = results.filter((r) => r.startsWith("FAIL")).length;
 console.log(`${results.length - failed} of ${results.length} checks passed`);
+if (failed && process.env.SHOW_HELPER_LOG) console.log(helperOut.text.slice(-2000));
 process.exit(failed ? 1 : 0);

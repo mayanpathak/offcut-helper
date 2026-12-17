@@ -16,7 +16,6 @@ use crate::fetch::PIECE_BYTES;
 use crate::hello;
 use crate::job::JobStore;
 use crate::join::Joiner;
-use crate::mp4::{IndexAt, find_index};
 use crate::net::{Client, NetError};
 use crate::probe::{Image, Probe, ProbeStore, SHEETS_KEPT};
 use crate::sys;
@@ -39,6 +38,8 @@ pub struct Timing {
     pub keep_ready: Duration,
     /// How often the janitor looks for jobs and folders to delete.
     pub sweep_every: Duration,
+    /// Before the probe reads a refused index again: once, then twice this.
+    pub index_pause: Duration,
 }
 
 impl Default for Timing {
@@ -50,12 +51,10 @@ impl Default for Timing {
             resume_pause: Duration::from_secs(5),
             keep_ready: KEEP_READY,
             sweep_every: SWEEP_EVERY,
+            index_pause: Duration::from_secs(1),
         }
     }
 }
-
-/// How much of a media file the probe reads to find its index.
-const INDEX_PROBE_BYTES: u64 = 64 * 1024;
 
 /// The largest thumbnail kept.
 const THUMBNAIL_LIMIT: usize = 4 * 1024 * 1024;
@@ -229,27 +228,24 @@ impl Engine {
         Ok(probe)
     }
 
-    /// Whether the video's best file starts with an index (H1 §4). A file
-    /// that cannot be read now counts as having none; the job checks again.
+    /// Whether the video's best file starts with an index (H1 §4), read as a
+    /// job reads it: the first 64 KB, then up to 2 MB when the index sits
+    /// further in; a fresh link YouTube refuses is tried again twice. A file
+    /// that cannot be read even then counts as having none.
     fn has_index(&self, d: &Details) -> bool {
         let Some(v) = d.videos.first() else {
             return false;
         };
-        let Ok(mut r) = self
-            .net
-            .get(&v.url, Some((0, Some(INDEX_PROBE_BYTES - 1))), &v.headers)
-        else {
-            return false;
+        let src = crate::fetch::Source {
+            url: &v.url,
+            headers: &v.headers,
+            total: v.bytes,
         };
-        if !matches!(r.status, 200 | 206) {
-            return false;
-        }
-        let mut head = Vec::new();
-        let _ = std::io::Read::read_to_end(
-            &mut std::io::Read::take(&mut r, INDEX_PROBE_BYTES),
-            &mut head,
-        );
-        matches!(find_index(&head), IndexAt::Found { .. })
+        let p = self.timing.index_pause;
+        matches!(
+            crate::part::read_index_patiently(&self.net, src, &[p, p * 2]),
+            Ok(Some(_))
+        )
     }
 
     /// `GET /v1/probes/{id}/captions` (contract §6): the one track (D-28),
