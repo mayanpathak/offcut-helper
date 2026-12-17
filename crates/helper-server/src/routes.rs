@@ -26,9 +26,10 @@ pub fn route(req: &Request, cfg: &Config) -> Response {
         ("GET", ["v1", "jobs"]) => jobs::list(cfg),
         ("GET", ["v1", "jobs", id]) => jobs::state(id, cfg),
         ("GET", ["v1", "jobs", id, "events"]) => jobs::events(id, cfg),
+        ("DELETE", ["v1", "jobs", id]) => jobs::cancel(id, cfg),
         // Reserved for a later design (contract §7).
         ("POST", ["v1", "jobs", _, "release"]) => error(ErrorCode::NotSupported),
-        // Files, `received` and cancelling come with H7b and H8.
+        // Files and `received` come with H8.
         (_, ["v1", "jobs", ..]) => error(ErrorCode::NotSupported),
         _ => error(ErrorCode::NotFound),
     }
@@ -43,9 +44,7 @@ pub fn ok_json(value: &Value) -> Response {
 }
 
 fn hello(cfg: &Config) -> Response {
-    let free = cfg
-        .free_bytes_override
-        .unwrap_or_else(|| sys::free_bytes(&sys::profile_dir()).unwrap_or(0));
+    let free = cfg.engine.free_bytes_at(&sys::profile_dir());
     let busy = cfg.engine.jobs.busy();
     let mut h = Hello::new(FEATURES.to_vec(), free, cfg.engine.versions(), busy);
     if cfg.fake {

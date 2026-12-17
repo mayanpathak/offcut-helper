@@ -7,7 +7,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use common::{Fake, O, get, keep, keep_error, post, probe, start};
+use common::{Fake, O, get, keep, keep_error, post, probe, start, start_with};
+use helper_core::join::Joiner;
 use serde_json::{Value, json};
 
 fn probe_id(f: &Fake, video: &str) -> String {
@@ -279,10 +280,9 @@ fn requests_the_helper_cannot_take_are_refused() {
 
 #[test]
 fn a_failed_job_says_why_and_makes_way_for_the_next() {
-    let f = start("jobs-fail");
+    // No ffmpeg on this computer: the join cannot run.
+    let f = start_with("jobs-fail", |engine| engine.joiner = Joiner::Missing);
     let pid = probe_id(&f, "FAKEok00001");
-    // The links the probe holds stop working (YouTube's answer: 403).
-    f.youtube.expire_links();
     let made = post(f.port, "/v1/jobs", &job_body(&pid, 1080, json!({})));
     assert_eq!(made.status, 201);
     let job = made.json()["job_id"].as_str().unwrap_or("").to_string();
@@ -290,7 +290,8 @@ fn a_failed_job_says_why_and_makes_way_for_the_next() {
     let end = lines.last().cloned().unwrap_or(Value::Null);
     keep("jobState", &end);
     assert_eq!(end["state"], "failed");
-    assert_eq!(end["error"]["code"], "probe_expired");
+    assert_eq!(end["error"]["code"], "needs_update");
+    assert_eq!(end["error"]["action"], "update_helper");
     assert_eq!(end["files"], json!([]));
     assert!(!f.engine.data_dir.join("jobs").join(&job).exists());
     assert_eq!(get(f.port, "/v1/hello").json()["busy"], json!(false));

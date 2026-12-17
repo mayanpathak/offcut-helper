@@ -2,11 +2,13 @@
 //! state as the page sees it. The work itself is in `worker.rs`.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
+use crate::contract::MAX_DURATION_MS;
 use crate::details::{Audio, Video};
 use crate::probe::fps_value;
 use crate::{Busy, ErrorCode};
@@ -134,8 +136,14 @@ impl JobRequest {
         })
     }
 
+    /// The longest file this job may deliver: the page's limit or the
+    /// helper's own cap (4 hours), whichever is shorter.
+    pub fn limit_ms(&self) -> u64 {
+        self.max_duration_ms.min(MAX_DURATION_MS)
+    }
+
     /// The rules that need the video's length: each range inside the video
-    /// (`bad_request`) and no longer than the page's limit (`too_long_pick_part`).
+    /// (`bad_request`) and no longer than [`Self::limit_ms`] (`too_long_pick_part`).
     pub fn check_ranges(&self, duration_ms: u64) -> Result<(), Refused> {
         let ranges: &[Range] = match &self.what {
             What::Whole => &[],
@@ -146,10 +154,10 @@ impl JobRequest {
             if r.end_ms > duration_ms {
                 return Err(ErrorCode::BadRequest.into());
             }
-            if r.end_ms - r.start_ms > self.max_duration_ms {
+            if r.end_ms - r.start_ms > self.limit_ms() {
                 return Err(Refused::with(
                     ErrorCode::TooLongPickPart,
-                    &[("limit_ms", self.max_duration_ms)],
+                    &[("limit_ms", self.limit_ms())],
                 ));
             }
         }
@@ -242,6 +250,7 @@ pub struct Job {
     changed: Condvar,
     /// Keeps the helper from quitting while the job runs or waits to be collected.
     hold: Mutex<Option<Busy>>,
+    cancelled: AtomicBool,
 }
 
 impl Job {
@@ -278,7 +287,26 @@ impl Job {
             }),
             changed: Condvar::new(),
             hold: Mutex::new(Some(hold)),
+            cancelled: AtomicBool::new(false),
         }
+    }
+
+    /// `DELETE`: a running job ends `cancelled` at once (open event streams
+    /// send that line); its thread sees the flag, stops its tools and
+    /// deletes the folder. A job that already ended keeps its state.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.update(|p| {
+            p.state = State::Cancelled;
+            p.phase = None;
+            p.speed_bps = 0;
+            p.eta_ms = None;
+        });
+        self.release();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
     }
 
     fn lock(&self) -> MutexGuard<'_, Progress> {

@@ -15,9 +15,9 @@ fn start(origins: Origins) -> u16 {
     let (listener, port) = bind(&[0]).unwrap_or_else(|e| panic!("bind: {e}"));
     let cfg = Config {
         origins,
-        free_bytes_override: Some(123_456_789),
         ..Config::for_this_build()
     };
+    cfg.engine.set_free_bytes(Some(123_456_789));
     std::thread::spawn(move || serve(listener, port, cfg));
     port
 }

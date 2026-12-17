@@ -39,8 +39,6 @@ pub struct Config {
     pub origins: Origins,
     /// `--fake` mode (contract §11).
     pub fake: bool,
-    /// Tests and `--fake --free-bytes` set the disk's free bytes.
-    pub free_bytes_override: Option<u64>,
     /// The idle clock: jobs, event streams and waiting files hold it busy
     /// (from H7a); `helper-app` quits when it has been idle long enough.
     pub activity: Arc<Activity>,
@@ -78,7 +76,6 @@ impl Config {
         Self {
             origins: Origins::for_this_build(),
             fake: false,
-            free_bytes_override: None,
             activity,
             engine: Arc::new(engine),
         }

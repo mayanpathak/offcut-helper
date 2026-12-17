@@ -1,4 +1,5 @@
-//! The job calls (contract §7): start one, read its state, follow its events.
+//! The job calls (contract §7): start one, read its state, follow its
+//! events, cancel it.
 
 use helper_core::events::Cursor;
 use helper_core::job::Refused;
@@ -35,6 +36,14 @@ pub fn list(cfg: &Config) -> Response {
 pub fn state(id: &str, cfg: &Config) -> Response {
     match checked_id(id).and_then(|id| cfg.engine.jobs.get(id)) {
         Ok(job) => ok_json(&job.answer()),
+        Err(code) => error(code),
+    }
+}
+
+/// `DELETE /v1/jobs/{id}`: cancel a running job or drop an ended one; `204`.
+pub fn cancel(id: &str, cfg: &Config) -> Response {
+    match checked_id(id).and_then(|id| cfg.engine.drop_job(id)) {
+        Ok(()) => Response::empty(204),
         Err(code) => error(code),
     }
 }

@@ -12,7 +12,7 @@ use crate::ErrorCode;
 use crate::job::Delivered;
 use crate::mp4::movie_duration_ms;
 use crate::sys::sha256_file;
-use crate::ytdlp::{CREATE_NO_WINDOW, Ran, run_with_timeout, spawn_error};
+use crate::ytdlp::{CREATE_NO_WINDOW, Ran, run_until, spawn_error};
 
 /// The longest a join may take (H1: a 3-hour file joins in under a minute).
 pub const JOIN_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -59,6 +59,7 @@ pub fn ffmpeg_args(video: &Path, audio: &Path, out: &Path) -> Vec<std::ffi::OsSt
 
 impl Joiner {
     /// Joins `video` and `audio` into `out`; returns the file's length in ms.
+    /// ffmpeg is stopped as soon as `stop` says so (`cancelled`).
     pub fn join(
         &self,
         video: &Path,
@@ -66,6 +67,7 @@ impl Joiner {
         out: &Path,
         height: u32,
         fps: f64,
+        stop: &dyn Fn() -> bool,
     ) -> Result<u64, ErrorCode> {
         match self {
             Joiner::Missing => return Err(ErrorCode::NeedsUpdate),
@@ -80,8 +82,12 @@ impl Joiner {
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped());
                 std::os::windows::process::CommandExt::creation_flags(&mut cmd, CREATE_NO_WINDOW);
-                match run_with_timeout(cmd, JOIN_TIMEOUT) {
+                match run_until(cmd, JOIN_TIMEOUT, stop) {
                     Err(e) => return Err(spawn_error(e)),
+                    Ok(Ran::TimedOut) if stop() => {
+                        let _ = std::fs::remove_file(out);
+                        return Err(ErrorCode::Cancelled);
+                    }
                     Ok(Ran::TimedOut) => return Err(ErrorCode::MergeFailed),
                     Ok(Ran::Done {
                         ok: false, stderr, ..
@@ -149,7 +155,7 @@ mod tests {
         let d = folder("standin");
         let out = d.join("0.mp4");
         let j = Joiner::StandIn(fake_ytdlp::media::joined_stand_in);
-        let ms = j.join(&d.join("v"), &d.join("a"), &out, 1080, 59.94);
+        let ms = j.join(&d.join("v"), &d.join("a"), &out, 1080, 59.94, &|| false);
         assert!(ms.is_ok_and(|ms| (9_900..=10_100).contains(&ms)), "{ms:?}");
         let f = delivered(0, &out, 10_000, 0).unwrap_or_else(|e| panic!("{e:?}"));
         let want = fake_ytdlp::media::joined_stand_in(1080, 60);
@@ -163,12 +169,12 @@ mod tests {
         let d = folder("missing");
         let (v, a, out) = (d.join("v.mp4"), d.join("a.m4a"), d.join("0.mp4"));
         assert_eq!(
-            Joiner::Missing.join(&v, &a, &out, 720, 30.0),
+            Joiner::Missing.join(&v, &a, &out, 720, 30.0, &|| false),
             Err(ErrorCode::NeedsUpdate)
         );
         let gone = Joiner::Ffmpeg(d.join("no-such-ffmpeg.exe"));
         assert_eq!(
-            gone.join(&v, &a, &out, 720, 30.0),
+            gone.join(&v, &a, &out, 720, 30.0, &|| false),
             Err(ErrorCode::NeedsUpdate)
         );
         let _ = std::fs::remove_dir_all(&d);
@@ -198,7 +204,7 @@ mod tests {
         let exe = std::env::var_os("OFFCUT_HELPER_FFMPEG")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("ffmpeg"));
-        let ms = Joiner::Ffmpeg(exe).join(&v, &a, &out, 1080, 30.0);
+        let ms = Joiner::Ffmpeg(exe).join(&v, &a, &out, 1080, 30.0, &|| false);
         assert!(ms.is_ok_and(|ms| (59_000..=61_000).contains(&ms)), "{ms:?}");
         // Not fragmented: the data comes before `moov`, and no `moof`.
         let bytes = std::fs::read(&out).unwrap_or_default();
@@ -212,6 +218,11 @@ mod tests {
             "{kinds:?}"
         );
         assert!(at(b"moof").is_none());
+        // A cancelled job stops ffmpeg and keeps no half-made file.
+        let stopped =
+            Joiner::Ffmpeg(PathBuf::from("ffmpeg")).join(&v, &a, &out, 1080, 30.0, &|| true);
+        assert_eq!(stopped, Err(ErrorCode::Cancelled));
+        assert!(!out.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

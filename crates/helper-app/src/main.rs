@@ -123,7 +123,7 @@ fn config(opts: &Options) -> std::io::Result<Config> {
     if let Some(o) = &opts.origin {
         cfg.origins.exact.push(o.clone());
     }
-    cfg.free_bytes_override = opts.free_bytes;
+    cfg.engine.set_free_bytes(opts.free_bytes);
     Ok(cfg)
 }
 

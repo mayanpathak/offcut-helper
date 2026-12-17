@@ -174,7 +174,17 @@ pub enum Ran {
 }
 
 /// Runs a prepared command, reading both outputs, killing it after `limit`.
-pub fn run_with_timeout(mut cmd: Command, limit: Duration) -> std::io::Result<Ran> {
+pub fn run_with_timeout(cmd: Command, limit: Duration) -> std::io::Result<Ran> {
+    run_until(cmd, limit, &|| false)
+}
+
+/// As [`run_with_timeout`], and also kills the command as soon as `stop`
+/// says so (a cancelled job); that too answers [`Ran::TimedOut`].
+pub fn run_until(
+    mut cmd: Command,
+    limit: Duration,
+    stop: &dyn Fn() -> bool,
+) -> std::io::Result<Ran> {
     let mut child = cmd.spawn()?;
     let mut out = child.stdout.take();
     let mut err = child.stderr.take();
@@ -194,7 +204,7 @@ pub fn run_with_timeout(mut cmd: Command, limit: Duration) -> std::io::Result<Ra
         if let Some(s) = child.try_wait()? {
             break Some(s);
         }
-        if began.elapsed() >= limit {
+        if began.elapsed() >= limit || stop() {
             let _ = child.kill();
             let _ = child.wait();
             break None;

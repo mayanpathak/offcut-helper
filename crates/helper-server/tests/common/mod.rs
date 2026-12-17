@@ -38,10 +38,11 @@ pub fn start_with(tag: &str, adjust: impl FnOnce(&mut Engine)) -> Fake {
     let (mut engine, youtube) =
         fake::engine(dir, Arc::clone(&activity)).unwrap_or_else(|e| panic!("fake: {e}"));
     engine.timing.retry_pause = Duration::ZERO;
+    engine.timing.resume_pause = Duration::from_millis(10);
+    engine.set_free_bytes(Some(500_000_000_000));
     adjust(&mut engine);
     let mut cfg = Config::with_engine(engine, activity);
     cfg.fake = true;
-    cfg.free_bytes_override = Some(500_000_000_000);
     let (listener, port) = bind(&[0]).unwrap_or_else(|e| panic!("bind: {e}"));
     let served = cfg.clone();
     std::thread::spawn(move || serve(listener, port, served));

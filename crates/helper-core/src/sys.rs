@@ -1,5 +1,5 @@
-//! The Windows calls the helper needs: random bytes, free disk space and
-//! SHA-256. With `net.rs`, the only `unsafe` code in `helper-core`.
+//! The Windows calls the helper needs: random bytes, free disk space,
+//! SHA-256, and keeping the computer awake while a job downloads. With `net.rs`, the only `unsafe` code in `helper-core`.
 #![allow(unsafe_code)]
 
 use std::ffi::OsStr;
@@ -11,6 +11,9 @@ use windows_sys::Win32::Security::Cryptography::{
     BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptGenRandom, BCryptHashData,
 };
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows_sys::Win32::System::Power::{
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+};
 
 /// 16 random bytes from Windows' system generator.
 pub fn random_16() -> std::io::Result<[u8; 16]> {
@@ -68,6 +71,36 @@ pub fn profile_dir() -> std::path::PathBuf {
         .or_else(|| std::env::var_os("LOCALAPPDATA"))
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
+}
+
+/// Keeps Windows from sleeping when idle while it lives, on the thread that
+/// made it (the founder's choice, 2026-12-17). Closing the lid or choosing
+/// Sleep still sleeps; the job then resumes (contract §7).
+#[derive(Debug)]
+pub struct KeepAwake {
+    /// The call's answer: the state before, or 0 if it failed.
+    pub before: u32,
+}
+
+impl KeepAwake {
+    pub fn new() -> Self {
+        // SAFETY: plain flags; no pointers.
+        let before = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+        Self { before }
+    }
+}
+
+impl Default for KeepAwake {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for KeepAwake {
+    fn drop(&mut self) {
+        // SAFETY: plain flags; clears this thread's request.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+    }
 }
 
 /// A SHA-256 being computed, by Windows' own CNG.
@@ -165,6 +198,19 @@ mod tests {
     fn free_bytes_of_the_profile_disk_is_real() {
         let free = free_bytes(&profile_dir()).unwrap_or(0);
         assert!(free > 0);
+    }
+
+    #[test]
+    fn keeping_awake_is_asked_and_let_go() {
+        let first = KeepAwake::new();
+        // Windows answers with the previous state; 0 means the call failed.
+        assert_ne!(first.before, 0);
+        let second = KeepAwake::new();
+        assert_ne!(second.before & ES_SYSTEM_REQUIRED, 0);
+        drop(second);
+        drop(first);
+        let after = KeepAwake::new();
+        assert_eq!(after.before & ES_SYSTEM_REQUIRED, 0);
     }
 
     #[test]

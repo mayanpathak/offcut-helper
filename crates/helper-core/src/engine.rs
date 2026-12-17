@@ -32,6 +32,8 @@ pub struct Timing {
     pub keepalive: Duration,
     /// The size of one ranged request for media.
     pub piece_bytes: u64,
+    /// Before a job's n-th try again, n times this (contract §7, resume).
+    pub resume_pause: Duration,
 }
 
 impl Default for Timing {
@@ -40,6 +42,7 @@ impl Default for Timing {
             retry_pause: Duration::from_secs(5),
             keepalive: KEEPALIVE,
             piece_bytes: PIECE_BYTES,
+            resume_pause: Duration::from_secs(5),
         }
     }
 }
@@ -70,6 +73,8 @@ pub struct Engine {
     pub timing: Timing,
     pub activity: Arc<Activity>,
     versions: Mutex<hello::Tools>,
+    /// `--fake --free-bytes` and tests set the disk's free bytes.
+    free_override: Mutex<Option<u64>>,
 }
 
 impl Engine {
@@ -92,6 +97,7 @@ impl Engine {
             timing: Timing::default(),
             activity,
             versions: Mutex::new(hello::Tools::default()),
+            free_override: Mutex::new(None),
         }
     }
 
@@ -112,6 +118,29 @@ impl Engine {
 
     pub fn set_versions(&self, v: hello::Tools) {
         *self.versions.lock().unwrap_or_else(PoisonError::into_inner) = v;
+    }
+
+    pub fn set_free_bytes(&self, v: Option<u64>) {
+        *self
+            .free_override
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = v;
+    }
+
+    /// Free bytes on the disk holding `path` (or its nearest existing
+    /// folder), unless set by [`Self::set_free_bytes`]; 0 if unknown.
+    pub fn free_bytes_at(&self, path: &std::path::Path) -> u64 {
+        if let Some(v) = *self
+            .free_override
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return v;
+        }
+        path.ancestors()
+            .find(|p| p.exists())
+            .and_then(|p| sys::free_bytes(p).ok())
+            .unwrap_or(0)
     }
 
     /// `POST /v1/probe` (contract §5): the link rule, one yt-dlp run (or the

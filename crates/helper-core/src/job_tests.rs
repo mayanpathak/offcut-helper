@@ -156,6 +156,44 @@ fn ranges_must_fit_the_video_and_the_pages_limit() {
 }
 
 #[test]
+fn the_helpers_four_hour_cap_bounds_every_limit() {
+    let r = |max: u64| {
+        JobRequest::parse(&body(json!({ "max_duration_ms": max })))
+            .unwrap_or_else(|e| panic!("{e:?}"))
+    };
+    assert_eq!(r(60_000).limit_ms(), 60_000);
+    assert_eq!(r(99_000_000).limit_ms(), MAX_DURATION_MS);
+    let five_hours = JobRequest::parse(&body(json!({
+        "max_duration_ms": 99_000_000, "part": { "start_ms": 0, "end_ms": 18_000_000 }
+    })));
+    let refused = five_hours.map(|r| r.check_ranges(20_000_000));
+    assert!(matches!(
+        refused,
+        Ok(Err(Refused {
+            code: ErrorCode::TooLongPickPart,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn a_cancel_ends_a_running_job_but_not_a_finished_one() {
+    let activity = Activity::new();
+    let running = job(ID, &activity);
+    running.update(|p| p.state = State::Downloading);
+    running.cancel();
+    assert!(running.is_cancelled());
+    assert_eq!(running.snapshot().state, State::Cancelled);
+    assert_eq!(running.answer()["error"], Value::Null);
+    let done = job(ID, &activity);
+    done.update(|p| p.state = State::Ready);
+    done.cancel();
+    assert_eq!(done.snapshot().state, State::Ready);
+    // Neither keeps the helper awake any more.
+    assert!(activity.should_quit(Duration::ZERO));
+}
+
+#[test]
 fn a_new_job_answers_queued_with_what_it_delivers() {
     let activity = Activity::new();
     let j = job(ID, &activity);
