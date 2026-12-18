@@ -94,4 +94,4 @@ Nothing in the helper's own code needed a change in this step.
 
 ## Not done here
 
-- **The fresh machines** (plan §6 lines 1, 9, 10 and 11 on a new machine; Chrome and Edge; Smart App Control; a user name with non-English letters; a network drop): VirtualBox's installer is downloaded and verified, not installed. Microsoft's site refuses an automated download of the Windows images, so the founder downloads the two images by hand; they had not arrived when this was written.
+- **The fresh machines** (plan §6 lines 1, 9, 10 and 11 on a new machine; Smart App Control; a user name with non-English letters; a network drop): done the next day, in `h17-fresh-machines.md`. They found a fault in 0.1.1 on a slow PC; **the public version is now 0.1.2, list 4** (same file).
